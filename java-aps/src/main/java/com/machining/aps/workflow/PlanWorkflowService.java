@@ -15,6 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -47,7 +48,7 @@ public class PlanWorkflowService {
         List<PlanFlowView> result = new ArrayList<>();
         for (PlanRunView run : mapper.findRecentRuns()) {
             if (canView(user, run)) {
-                result.add(toFlow(run));
+                result.add(toFlow(run, user));
             }
         }
         return result;
@@ -55,10 +56,11 @@ public class PlanWorkflowService {
 
     public PlanFlowView flow(long runId) {
         PlanRunView run = requireRun(runId);
-        if (!canView(currentUser(), run)) {
+        AppUserDetails user = currentUser();
+        if (!canView(user, run)) {
             throw ApiException.forbidden("PLAN_DATA_SCOPE_DENIED", "当前账号无权查看该排产版本");
         }
-        return toFlow(run);
+        return toFlow(run, user);
     }
 
     @Transactional
@@ -66,6 +68,9 @@ public class PlanWorkflowService {
         PlanRunView run = requireRun(runId);
         AppUserDetails user = currentUser();
         assertCanView(user, run);
+        // Submission moves the whole multi-line version into approval; visibility of
+        // one line is not enough to submit changes that affect every other line.
+        assertAllLinesAccessible(user, runId);
         if (!approvalEnabled()) {
             throw ApiException.conflict("APPROVAL_DISABLED", "当前未启用计划审批，可由有发布权的账号直接发布");
         }
@@ -99,14 +104,15 @@ public class PlanWorkflowService {
     public PlanFlowView sign(long runId, String rawLineCode, String rawComment) {
         PlanRunView run = requireRun(runId);
         AppUserDetails user = currentUser();
-        if (!canSign(user)) {
+        String lineCode = normalizeLine(rawLineCode);
+        Long submitterId = latestSubmitterIdIfSelfForbidden(runId);
+        if (!canSign(user, lineCode, submitterId)) {
             throw ApiException.forbidden("PLAN_SIGN_DENIED", "当前账号没有产线签收权限");
         }
-        String lineCode = normalizeLine(rawLineCode);
         if (!rbacService.canAccessLine(user, lineCode)) {
             throw ApiException.forbidden("PLAN_LINE_SCOPE_DENIED", "当前账号不能签收未授权产线");
         }
-        assertNotSelfApproval(runId, user);
+        assertNotSelfApproval(user, submitterId);
         if (!"PENDING_SIGN".equals(run.flowStatus())) {
             throw ApiException.conflict("PLAN_NOT_SIGNABLE", "当前版本不在待签收状态");
         }
@@ -151,11 +157,12 @@ public class PlanWorkflowService {
     private PlanFlowView decideApproval(long runId, boolean approved, String rawComment) {
         PlanRunView run = requireRun(runId);
         AppUserDetails user = currentUser();
-        if (!canApprove(user)) {
+        Long submitterId = latestSubmitterIdIfSelfForbidden(runId);
+        if (!canApprove(user, runId, submitterId)) {
             throw ApiException.forbidden("PLAN_APPROVE_DENIED", "当前账号没有计划审批权限");
         }
         assertAllLinesAccessible(user, runId);
-        assertNotSelfApproval(runId, user);
+        assertNotSelfApproval(user, submitterId);
         if (!"PENDING_APPROVAL".equals(run.flowStatus())) {
             throw ApiException.conflict("PLAN_NOT_PENDING_APPROVAL", "当前版本不在待审批状态");
         }
@@ -197,33 +204,38 @@ public class PlanWorkflowService {
         return flow(runId);
     }
 
-    private boolean canApprove(AppUserDetails user) {
+    private boolean canApprove(AppUserDetails user, long runId, Long submitterId) {
         if (user.hasPermission("plan:approve")) {
             return true;
         }
-        return fallbackAllowed(user, "plan:approve");
+        return fallbackAllowed(user, "plan:approve", runLines(runId), true, submitterId);
     }
 
-    private boolean canSign(AppUserDetails user) {
+    private boolean canSign(AppUserDetails user, String lineCode, Long submitterId) {
         if (user.hasPermission("plan:sign")) {
             return true;
         }
-        return fallbackAllowed(user, "plan:sign");
+        return fallbackAllowed(user, "plan:sign", Collections.singletonList(lineCode), false, submitterId);
     }
 
-    private boolean fallbackAllowed(AppUserDetails user, String permission) {
+    private boolean fallbackAllowed(AppUserDetails user, String permission, List<String> lineCodes,
+                                    boolean allLines, Long submitterId) {
         return settingsService.getBoolean("approval.admin_fallback", true)
                 && user.hasPermission("schedule:publish")
-                && mapper.countEffectivePermission(permission) == 0;
+                && mapper.countAvailablePermissionHolders(
+                        permission, lineCodes, allLines, submitterId) == 0;
     }
 
-    private void assertNotSelfApproval(long runId, AppUserDetails user) {
+    private Long latestSubmitterIdIfSelfForbidden(long runId) {
         if (settingsService.getBoolean("approval.allow_self", false)) {
-            return;
+            return null;
         }
         ApprovalView submission = mapper.findLatestSubmission(runId);
-        Long submitter = submission == null ? null : submission.actedBy();
-        if (submitter != null && submitter.equals(user.id())) {
+        return submission == null ? null : submission.actedBy();
+    }
+
+    private void assertNotSelfApproval(AppUserDetails user, Long submitterId) {
+        if (submitterId != null && submitterId.equals(user.id())) {
             throw ApiException.forbidden("PLAN_SELF_APPROVAL_DENIED",
                     "当前设置不允许提交人审批或签收自己的计划");
         }
@@ -233,7 +245,7 @@ public class PlanWorkflowService {
         for (String lineCode : runLines(runId)) {
             if (!rbacService.canAccessLine(user, lineCode)) {
                 throw ApiException.forbidden("PLAN_LINE_SCOPE_DENIED",
-                        "审批人必须拥有本版本全部产线的数据范围");
+                    "当前账号必须拥有本版本全部产线的数据范围");
             }
         }
     }
@@ -246,8 +258,11 @@ public class PlanWorkflowService {
         return new ArrayList<>(lines);
     }
 
-    private PlanFlowView toFlow(PlanRunView run) {
-        List<ApprovalView> approvals = mapper.findApprovals(run.id());
+    private PlanFlowView toFlow(PlanRunView run, AppUserDetails user) {
+        List<ApprovalView> approvals = mapper.findApprovals(run.id()).stream()
+                .filter(row -> row.lineCode() == null
+                        || rbacService.canAccessLine(user, row.lineCode()))
+                .toList();
         List<String> pendingLines = approvals.stream()
                 .filter(row -> "SIGN".equals(row.node()) && "PENDING".equals(row.status()))
                 .map(ApprovalView::lineCode)

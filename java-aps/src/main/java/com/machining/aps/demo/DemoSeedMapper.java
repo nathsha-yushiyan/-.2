@@ -80,6 +80,34 @@ public interface DemoSeedMapper {
                              @Param("op") RouteTemplate.OperationTemplate op);
 
     @Insert("""
+            INSERT INTO production_lot (order_id, lot_no, qty, status)
+            VALUES (#{orderId}, #{lotNo}, #{qty}, #{status})
+            """)
+    int insertLot(@Param("orderId") long orderId,
+                  @Param("lotNo") String lotNo,
+                  @Param("qty") int qty,
+                  @Param("status") String status);
+
+    @Select("SELECT LAST_INSERT_ID()")
+    long lastInsertId();
+
+    @Insert("""
+            INSERT INTO lot_operation (
+                lot_id, order_operation_id, planned_qty, completed_qty, scrap_qty,
+                status, locked, actual_start_at, actual_end_at,
+                actual_equipment_code, actual_person_code
+            )
+            SELECT #{lotId}, oo.id, oo.planned_qty, oo.completed_qty, oo.scrap_qty,
+                   oo.status, oo.locked, oo.actual_start_at, oo.actual_end_at,
+                   oo.actual_equipment_code, oo.actual_person_code
+            FROM order_operation oo
+            WHERE oo.order_id = #{orderId}
+            ORDER BY oo.seq_no, oo.id
+            """)
+    int copyOrderOperationsToLot(@Param("lotId") long lotId,
+                                  @Param("orderId") long orderId);
+
+    @Insert("""
             INSERT INTO weekly_shift (weekday, start_minute, end_minute, active)
             VALUES (#{weekday}, 480, 1680, 1)
             """)

@@ -6,6 +6,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.mock.web.MockHttpSession;
+import org.springframework.http.HttpHeaders;
 import org.springframework.security.test.context.support.WithAnonymousUser;
 import org.springframework.security.test.context.support.WithUserDetails;
 import org.springframework.test.context.ActiveProfiles;
@@ -20,6 +21,7 @@ import static org.springframework.http.MediaType.APPLICATION_JSON;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.hamcrest.Matchers.hasItem;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -31,6 +33,42 @@ class AuthApiIntegrationTest {
 
     @Autowired
     private ObjectMapper objectMapper;
+
+    @Test
+    @WithAnonymousUser
+    void demoAccountHintsArePublicForLoginPageAndNeverCached() throws Exception {
+        mockMvc.perform(get("/api/auth/demo-accounts"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.enabled").value(true))
+                .andExpect(jsonPath("$.notice").isNotEmpty())
+                .andExpect(jsonPath("$.accounts[?(@.username == 'planner')].initialPassword",
+                        hasItem("Planner@123456")))
+                .andExpect(result -> {
+                    String cacheControl = result.getResponse().getHeader(HttpHeaders.CACHE_CONTROL);
+                    if (!"no-store".equals(cacheControl)) {
+                        throw new AssertionError("Demo account hints must use no-store");
+                    }
+                    if (result.getResponse().getContentAsString().contains("passwordHash")) {
+                        throw new AssertionError("Demo account hints must not expose password hashes");
+                    }
+                });
+    }
+
+    @Test
+    @WithAnonymousUser
+    void loginReadabilityStylesheetIsPublic() throws Exception {
+        mockMvc.perform(get("/readability.css"))
+                .andExpect(status().isOk())
+                .andExpect(result -> {
+                    String contentType = result.getResponse().getContentType();
+                    if (contentType == null || !contentType.startsWith("text/css")) {
+                        throw new AssertionError("readability.css must be served as CSS, actual: " + contentType);
+                    }
+                    if (!result.getResponse().getContentAsString().contains(".login-page")) {
+                        throw new AssertionError("login page readability rules were not served");
+                    }
+                });
+    }
 
     @Test
     void loginCreatesSessionAndReturnsCurrentUserWithoutPasswordHash() throws Exception {

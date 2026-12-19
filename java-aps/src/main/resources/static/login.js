@@ -9,6 +9,10 @@
     const forceForm = document.getElementById('forcePasswordForm');
     const forceError = document.getElementById('forcePasswordError');
     const forceSubmit = document.getElementById('forcePasswordSubmit');
+    const demoAccounts = document.getElementById('demoAccounts');
+    const demoAccountsTitle = document.getElementById('demoAccountsTitle');
+    const demoAccountChips = document.getElementById('demoAccountChips');
+    const demoAccountsNotice = document.getElementById('demoAccountsNotice');
     let forcedUser = null;
 
     function safeNext(user) {
@@ -40,8 +44,55 @@
     function showForcePasswordCard(user) {
         forcedUser = user;
         form.hidden = true;
+        demoAccounts.hidden = true;
         forceForm.hidden = false;
         forceForm.querySelector('[name="newPassword"]').focus();
+    }
+
+    async function loadDemoAccounts() {
+        try {
+            const result = await Aps.api('/api/auth/demo-accounts');
+            const accounts = Array.isArray(result.accounts) ? result.accounts : [];
+            if (!result.enabled || accounts.length === 0) return;
+
+            demoAccountChips.replaceChildren();
+            for (const account of accounts) {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.title = '填入用户名和初始密码，不会自动提交登录';
+
+                const name = document.createElement('strong');
+                name.textContent = account.displayName;
+                const login = document.createElement('span');
+                login.className = 'demo-account-login';
+                login.textContent = account.username;
+                const initialPassword = document.createElement('code');
+                initialPassword.textContent = account.initialPassword;
+                button.append(name, login, initialPassword);
+                if (account.mustChangePassword) {
+                    const change = document.createElement('small');
+                    change.textContent = '首次登录需改密';
+                    button.append(change);
+                }
+
+                button.addEventListener('click', () => {
+                    username.value = account.username;
+                    password.value = account.initialPassword;
+                    errorBox.hidden = true;
+                    password.focus();
+                });
+                demoAccountChips.append(button);
+            }
+
+            demoAccountsTitle.textContent = accounts.some(account => account.trial)
+                ? '演示 / 体验账号（点击填入初始密码）'
+                : '演示账号（点击填入初始密码）';
+            demoAccountsNotice.textContent = result.notice;
+            demoAccounts.hidden = false;
+        } catch (error) {
+            // 生产模式关闭提示或配置接口不可用时，不影响正常登录。
+            demoAccounts.hidden = true;
+        }
     }
 
     async function existingSession() {
@@ -117,4 +168,5 @@
     });
 
     existingSession();
+    loadDemoAccounts();
 })();

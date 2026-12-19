@@ -79,7 +79,8 @@ public class BoardService {
                         lineAccess.allLines(user), lineAccess.lineCodes(user)).stream()
                 .map(row -> toTask(row, now))
                 .toList();
-        List<SignatureView> signatures = mapper.selectSignatures(run.id(), line);
+        List<SignatureView> signatures = mapper.selectSignatures(run.id(), line,
+                lineAccess.allLines(user), lineAccess.lineCodes(user));
         Summary summary = summarize(tasks);
         return new BoardView(run, window, lines, tasks, signatures, summary, now,
                 refreshSeconds, true,

@@ -48,6 +48,25 @@
             <if test="query.status != null">
                 AND o.status = #{query.status}
             </if>
+            <if test="query.overdue != null and query.overdue">
+                AND o.due_at &lt; NOW()
+                AND o.status NOT IN ('COMPLETED', 'CANCELLED')
+            </if>
+
+            <if test="scope.restricted">
+                <choose>
+                    <when test="scope.lineCodes != null and scope.lineCodes.size() > 0">
+                        AND o.line_code IN
+                        <foreach collection="scope.lineCodes" item="accessibleLine"
+                                 open="(" separator="," close=")">
+                            #{accessibleLine}
+                        </foreach>
+                    </when>
+                    <otherwise>
+                        AND 1 = 0
+                    </otherwise>
+                </choose>
+            </if>
 
             <if test="query.dueFrom != null">
                 AND o.due_at &gt;= #{query.dueFrom}
@@ -62,9 +81,14 @@
     <select id="selectPage" resultType="com.machining.aps.order.OrderDtos$SummaryRow">
         SELECT <include refid="summaryColumns"/>
         <include refid="orderFrom"/>
-        <include refid="orderWhere"/>
+        JOIN (
+            SELECT o.id
+            FROM sales_order o
+            <include refid="orderWhere"/>
+            ORDER BY o.due_at ASC, o.order_date ASC, o.id ASC
+            LIMIT #{offset}, #{limit}
+        ) page_ids ON page_ids.id = o.id
         ORDER BY o.due_at ASC, o.order_date ASC, o.id ASC
-        LIMIT #{offset}, #{limit}
     </select>
 
     <select id="count" resultType="long">
@@ -76,7 +100,8 @@
     <select id="selectById" resultType="com.machining.aps.order.OrderPersistence$SalesOrder">
         SELECT id, customer_order_no, production_no, product_name, qty,
                due_at, planned_due_at, order_date, ready_at, size_code,
-               route_code, line_code, material_ready, program_ready, status, version
+               route_code, line_code, material_ready, program_ready, status, version,
+               shipping_buffer_minutes, internal_due_at
         FROM sales_order
         WHERE id = #{id}
     </select>
@@ -84,7 +109,8 @@
     <select id="selectByProductionNo" resultType="com.machining.aps.order.OrderPersistence$SalesOrder">
         SELECT id, customer_order_no, production_no, product_name, qty,
                due_at, planned_due_at, order_date, ready_at, size_code,
-               route_code, line_code, material_ready, program_ready, status, version
+               route_code, line_code, material_ready, program_ready, status, version,
+               shipping_buffer_minutes, internal_due_at
         FROM sales_order
         WHERE production_no = #{productionNo}
     </select>
@@ -160,10 +186,21 @@
         UPDATE sales_order
         SET qty = #{qty},
             due_at = #{dueAt},
+            line_code = #{lineCode},
             internal_due_at = DATE_SUB(#{dueAt}, INTERVAL shipping_buffer_minutes MINUTE),
             version = version + 1
         WHERE id = #{id}
           AND version = #{version}
+          AND status NOT IN ('COMPLETED', 'CANCELLED')
+    </update>
+
+    <update id="cancel">
+        UPDATE sales_order
+        SET status = 'CANCELLED',
+            version = version + 1
+        WHERE id = #{id}
+          AND version = #{version}
+          AND status NOT IN ('COMPLETED', 'CANCELLED')
     </update>
 
     <update id="updateOperationPlannedQty">

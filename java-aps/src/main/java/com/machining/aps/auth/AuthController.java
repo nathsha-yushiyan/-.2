@@ -7,6 +7,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import org.springframework.http.HttpHeaders;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
@@ -36,19 +37,29 @@ public class AuthController {
     private final AppUserDetailsService userDetailsService;
     private final PasswordEncoder passwordEncoder;
     private final AuditService auditService;
+    private final DemoAccountHints demoAccountHints;
 
     public AuthController(AuthenticationManager authenticationManager,
                           SecurityContextRepository securityContextRepository,
                           AppUserMapper userMapper,
                           AppUserDetailsService userDetailsService,
                           PasswordEncoder passwordEncoder,
-                          AuditService auditService) {
+                          AuditService auditService,
+                          DemoAccountHints demoAccountHints) {
         this.authenticationManager = authenticationManager;
         this.securityContextRepository = securityContextRepository;
         this.userMapper = userMapper;
         this.userDetailsService = userDetailsService;
         this.passwordEncoder = passwordEncoder;
         this.auditService = auditService;
+        this.demoAccountHints = demoAccountHints;
+    }
+
+    @GetMapping("/demo-accounts")
+    public DemoAccountHints.DemoAccountsView demoAccounts(HttpServletResponse response) {
+        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
+        response.setHeader("Pragma", "no-cache");
+        return demoAccountHints.view();
     }
 
     @GetMapping("/csrf")

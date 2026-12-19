@@ -202,27 +202,29 @@
         SELECT LAST_INSERT_ID()
     </select>
 
-    <insert id="insertTask">
+    <insert id="insertTasks">
         INSERT INTO schedule_task (
             run_id, order_id, order_operation_id, lot_id, split_no, allocated_qty,
             route_code, op_index, equipment_code, person_code,
             start_at, end_at, standard_minutes, scheduled_minutes, order_qty,
             preferred, alternative, unassigned, locked, frozen
-        ) VALUES (
-            #{task.runId}, #{task.orderId}, #{task.orderOperationId}, #{task.lotId},
-            #{task.splitNo}, #{task.allocatedQty}, #{task.routeCode}, #{task.opIndex},
-            #{task.equipmentCode}, #{task.personCode}, #{task.startAt}, #{task.endAt},
-            #{task.standardMinutes}, #{task.scheduledMinutes}, #{task.orderQty},
-            #{task.preferred}, #{task.alternative}, #{task.unassigned}, #{task.locked},
-            #{task.frozen}
-        )
+        ) VALUES
+        <foreach collection="tasks" item="task" separator=",">
+            (
+                #{task.runId}, #{task.orderId}, #{task.orderOperationId}, #{task.lotId},
+                #{task.splitNo}, #{task.allocatedQty}, #{task.routeCode}, #{task.opIndex},
+                #{task.equipmentCode}, #{task.personCode}, #{task.startAt}, #{task.endAt},
+                #{task.standardMinutes}, #{task.scheduledMinutes}, #{task.orderQty},
+                #{task.preferred}, #{task.alternative}, #{task.unassigned}, #{task.locked},
+                #{task.frozen}
+            )
+        </foreach>
     </insert>
 
     <select id="selectRunById"
             resultType="com.machining.aps.schedule.SchedulePersistence$ScheduleRunRow">
         SELECT id, parent_run_id, trigger_type, status, baseline, parameters_json,
-               metrics_json, order_results_json, validation_json, note, created_by,
-               created_at, published_at
+               metrics_json, order_results_json, validation_json, note, created_by, created_at, published_at
         FROM schedule_run
         WHERE id = #{id}
     </select>
@@ -230,8 +232,7 @@
     <select id="selectLatestRun"
             resultType="com.machining.aps.schedule.SchedulePersistence$ScheduleRunRow">
         SELECT id, parent_run_id, trigger_type, status, baseline, parameters_json,
-               metrics_json, order_results_json, validation_json, note, created_by,
-               created_at, published_at
+               metrics_json, order_results_json, validation_json, note, created_by, created_at, published_at
         FROM schedule_run
         ORDER BY id DESC
         LIMIT 1
@@ -240,8 +241,7 @@
     <select id="selectPublishedRun"
             resultType="com.machining.aps.schedule.SchedulePersistence$ScheduleRunRow">
         SELECT id, parent_run_id, trigger_type, status, baseline, parameters_json,
-               metrics_json, order_results_json, validation_json, note, created_by,
-               created_at, published_at
+               metrics_json, order_results_json, validation_json, note, created_by, created_at, published_at
         FROM schedule_run
         WHERE status = 'PUBLISHED'
         ORDER BY published_at DESC, id DESC
@@ -251,8 +251,7 @@
     <select id="selectBaselineRun"
             resultType="com.machining.aps.schedule.SchedulePersistence$ScheduleRunRow">
         SELECT id, parent_run_id, trigger_type, status, baseline, parameters_json,
-               metrics_json, order_results_json, validation_json, note, created_by,
-               created_at, published_at
+               metrics_json, order_results_json, validation_json, note, created_by, created_at, published_at
         FROM schedule_run
         WHERE baseline = 1
         ORDER BY id DESC
@@ -262,14 +261,12 @@
     <select id="selectRuns"
             resultType="com.machining.aps.schedule.SchedulePersistence$ScheduleRunRow">
         SELECT id, parent_run_id, trigger_type, status, baseline, parameters_json,
-               metrics_json, order_results_json, validation_json, note, created_by,
-               created_at, published_at
+               metrics_json, order_results_json, validation_json, note, created_by, created_at, published_at
         FROM schedule_run
         ORDER BY id DESC
     </select>
 
-    <select id="selectTasks"
-            resultType="com.machining.aps.schedule.SchedulePersistence$ScheduleTaskRow">
+    <sql id="taskColumns">
         SELECT st.id, st.run_id, st.order_id, st.order_operation_id, st.op_index,
                o.production_no AS order_key,
                oo.operation_name, oo.operation_group,
@@ -282,9 +279,51 @@
         JOIN sales_order o ON o.id = st.order_id
         JOIN order_operation oo ON oo.id = st.order_operation_id
         JOIN production_lot l ON l.id = st.lot_id
+    </sql>
+
+    <select id="selectTasks"
+            resultType="com.machining.aps.schedule.SchedulePersistence$ScheduleTaskRow">
+        <include refid="taskColumns"/>
         WHERE st.run_id = #{runId}
         ORDER BY st.id
     </select>
+
+    <select id="selectTaskById"
+            resultType="com.machining.aps.schedule.SchedulePersistence$ScheduleTaskRow">
+        <include refid="taskColumns"/>
+        WHERE st.id = #{taskId}
+    </select>
+
+    <sql id="lockStateColumns">
+        SELECT lo.id AS lotOperationId, lo.locked AS lotLocked, oo.locked AS orderLocked
+        FROM lot_operation lo
+        JOIN order_operation oo ON oo.id = lo.order_operation_id
+        WHERE lo.lot_id = #{lotId}
+          AND lo.order_operation_id = #{orderOperationId}
+    </sql>
+
+    <select id="selectLockState"
+            resultType="com.machining.aps.schedule.SchedulePersistence$TaskLockState">
+        <include refid="lockStateColumns"/>
+    </select>
+
+    <select id="selectLockStateForUpdate"
+            resultType="com.machining.aps.schedule.SchedulePersistence$TaskLockState">
+        <include refid="lockStateColumns"/>
+        FOR UPDATE
+    </select>
+
+    <update id="updateLotOperationLock">
+        UPDATE lot_operation
+        SET locked = #{locked}, version = version + 1
+        WHERE id = #{lotOperationId}
+    </update>
+
+    <update id="updateOrderOperationLock">
+        UPDATE order_operation
+        SET locked = #{locked}, version = version + 1
+        WHERE id = #{orderOperationId}
+    </update>
 
     <update id="clearPublished">
         UPDATE schedule_run

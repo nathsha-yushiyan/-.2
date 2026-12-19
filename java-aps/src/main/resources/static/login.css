@@ -61,6 +61,15 @@
 .account-chips { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; }
 .account-chips button { border: 1px solid var(--line); border-radius: 8px; background: rgba(255,255,255,.025); color: var(--sub); padding: 9px 5px; font-size: 11px; cursor: pointer; }
 .account-chips button:hover { border-color: rgba(255,105,0,.4); color: var(--primary2); }
+.account-chips button strong,
+.account-chips button span,
+.account-chips button code,
+.account-chips button small { display: block; }
+.account-chips button strong { color: var(--sub); font-size: 11px; font-weight: 600; }
+.account-chips button .demo-account-login { margin-top: 3px; color: var(--muted); font-size: 10px; }
+.account-chips button code { margin-top: 5px; color: var(--primary2); font-size: 10px; overflow-wrap: anywhere; }
+.account-chips button small { margin-top: 4px; color: #c79a6b; font-size: 9px; }
+.demo-accounts-notice { margin: 10px 0 0; color: #788493; font-size: 10px; line-height: 1.7; }
 .login-security { color: #596574; font-size: 10.5px; line-height: 1.7; margin: 26px 0 0; }
 
 @media (max-width: 900px) {

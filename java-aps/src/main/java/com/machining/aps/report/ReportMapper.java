@@ -277,8 +277,62 @@ public interface ReportMapper {
     List<EquipmentOption> selectCompatibleEquipment(@Param("operationId") long operationId,
                                                     @Param("personCode") String personCode);
 
+    String ORDER_SCOPE_FILTERS = """
+            <if test="orderId != null">AND o.id = #{orderId}</if>
+            <if test="restrictLines">
+                <choose>
+                    <when test="lineCodes != null and lineCodes.size() > 0">
+                        AND o.line_code IN
+                        <foreach collection="lineCodes" item="lineCode" open="(" separator="," close=")">
+                            #{lineCode}
+                        </foreach>
+                    </when>
+                    <otherwise>AND 1 = 0</otherwise>
+                </choose>
+            </if>
+            """;
+
+    /**
+     * Requires aliases oo and o. Used both to find orders with a matching operation
+     * and to filter the final operation projection.
+     */
+    String OPERATION_MATCH_FILTERS = """
+            AND COALESCE(oo.execution_mode, 'INTERNAL') &lt;&gt; 'OUTSOURCING'
+            <if test="personCode != null">
+                AND EXISTS (
+                    SELECT 1
+                    FROM person_equipment_qualification pq
+                    JOIN person p ON p.code = pq.person_code AND p.active = 1
+                    JOIN equipment e ON e.code = pq.equipment_code AND e.active = 1
+                    WHERE pq.person_code = #{personCode}
+            """ + COMPATIBLE_EQUIPMENT_CONDITIONS + """
+                )
+            </if>
+            <if test="!includeCompleted">AND oo.status &lt;&gt; 'COMPLETED'</if>
+            <if test="keyword != null and keyword != ''">
+                AND (o.production_no LIKE CONCAT('%', #{keyword}, '%')
+                     OR o.customer_order_no LIKE CONCAT('%', #{keyword}, '%')
+                     OR o.product_name LIKE CONCAT('%', #{keyword}, '%')
+                     OR oo.operation_name LIKE CONCAT('%', #{keyword}, '%'))
+            </if>
+            """;
+
     @Select("""
             <script>
+            WITH eligible_order AS (
+                SELECT o.id, o.due_at
+                FROM sales_order o
+                WHERE o.status &lt;&gt; 'CANCELLED'
+            """ + ORDER_SCOPE_FILTERS + """
+                  AND (
+                      SELECT COUNT(*)
+                      FROM order_operation oo
+                      WHERE oo.order_id = o.id
+            """ + OPERATION_MATCH_FILTERS + """
+                  ) &gt; 0
+                ORDER BY o.due_at, o.id
+                LIMIT #{limit}
+            )
             SELECT oo.id, oo.order_id AS orderId, o.production_no AS productionNo,
                    o.customer_order_no AS customerOrderNo, o.product_name AS productName,
                    oo.seq_no AS seqNo,
@@ -291,42 +345,12 @@ public interface ReportMapper {
                    oo.actual_start_at AS actualStartAt, oo.actual_end_at AS actualEndAt,
                    oo.actual_equipment_code AS actualEquipmentCode,
                    oo.actual_person_code AS actualPersonCode
-            FROM order_operation oo
-            JOIN sales_order o ON o.id = oo.order_id
-            <where>
-                o.status &lt;&gt; 'CANCELLED'
-                AND COALESCE(oo.execution_mode, 'INTERNAL') &lt;&gt; 'OUTSOURCING'
-                <if test="personCode != null">
-                    AND EXISTS (
-                        SELECT 1
-                        FROM person_equipment_qualification pq
-                        JOIN person p ON p.code = pq.person_code AND p.active = 1
-                        JOIN equipment e ON e.code = pq.equipment_code AND e.active = 1
-                        WHERE pq.person_code = #{personCode}
-            """ + COMPATIBLE_EQUIPMENT_CONDITIONS + """
-                    )
-                </if>
-                <if test="orderId != null">AND oo.order_id = #{orderId}</if>
-                <if test="restrictLines">
-                    <choose>
-                        <when test="lineCodes != null and lineCodes.size() > 0">
-                            AND o.line_code IN
-                            <foreach collection="lineCodes" item="lineCode" open="(" separator="," close=")">
-                                #{lineCode}
-                            </foreach>
-                        </when>
-                        <otherwise>AND 1 = 0</otherwise>
-                    </choose>
-                </if>
-                <if test="!includeCompleted">AND oo.status &lt;&gt; 'COMPLETED'</if>
-                <if test="keyword != null and keyword != ''">
-                    AND (o.production_no LIKE CONCAT('%', #{keyword}, '%')
-                         OR o.customer_order_no LIKE CONCAT('%', #{keyword}, '%')
-                         OR o.product_name LIKE CONCAT('%', #{keyword}, '%')
-                         OR oo.operation_name LIKE CONCAT('%', #{keyword}, '%'))
-                </if>
-            </where>
-            ORDER BY o.due_at, o.id, oo.seq_no
+            FROM eligible_order eo
+            JOIN sales_order o ON o.id = eo.id
+            JOIN order_operation oo ON oo.order_id = o.id
+            WHERE o.status &lt;&gt; 'CANCELLED'
+            """ + ORDER_SCOPE_FILTERS + OPERATION_MATCH_FILTERS + """
+            ORDER BY eo.due_at, eo.id, oo.seq_no
             LIMIT #{limit}
             </script>
             """)

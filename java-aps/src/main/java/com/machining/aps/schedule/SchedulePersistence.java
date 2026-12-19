@@ -137,10 +137,18 @@ public final class SchedulePersistence {
             String parametersJson,
             String metricsJson,
             String orderResultsJson,
+            String validationJson,
             String note,
             Long createdBy,
             LocalDateTime createdAt,
             LocalDateTime publishedAt
+    ) {
+    }
+
+    public record TaskLockState(
+            long lotOperationId,
+            boolean lotLocked,
+            boolean orderLocked
     ) {
     }
 

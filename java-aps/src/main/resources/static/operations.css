@@ -1,0 +1,47 @@
+.ops-filter-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+    gap: 12px;
+    align-items: end;
+}
+.ops-filter-grid .form-field span { font-size: 12px; }
+.ops-filter-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+.ops-check-field { display: flex; align-items: center; gap: 8px; min-height: 38px; font-size: 13px; }
+.ops-check-field input { width: 16px; height: 16px; }
+.ops-stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+    gap: 12px;
+    margin-bottom: 16px;
+}
+.ops-stat { padding: 14px 16px; }
+.ops-stat .label { color: var(--muted); font-size: 11px; }
+.ops-stat .value { font-size: 23px; font-weight: 800; margin-top: 5px; font-variant-numeric: tabular-nums; }
+.ops-stat .foot { color: var(--muted); font-size: 12px; margin-top: 3px; }
+.ops-sub { color: var(--muted); font-size: 12px; margin-top: 4px; }
+.ops-actions { display: flex; gap: 6px; flex-wrap: wrap; white-space: nowrap; }
+.ops-notice { margin-bottom: 16px; }
+.ops-inline-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.ops-section-title { margin: 18px 0 10px; font-weight: 800; }
+.ops-board-meta { display: flex; gap: 16px; flex-wrap: wrap; color: var(--muted); font-size: 12px; }
+.ops-board-meta b { color: var(--text); }
+.ops-risk-list { margin: 5px 0 0; padding-left: 16px; font-size: 12px; }
+.ops-risk-list li { margin: 2px 0; }
+.ops-signature-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.ops-signature { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+.ops-signature .head { display: flex; justify-content: space-between; gap: 8px; }
+.ops-signature .meta { color: var(--muted); font-size: 12px; margin-top: 5px; }
+.ops-window-toggle[hidden] { display: none; }
+@media (max-width: 900px) {
+    .ops-inline-fields { grid-template-columns: 1fr; }
+}
+@media print {
+    .sidebar, .topbar, .mobile-nav, .no-print, .batch-toolbar, .ops-actions, .pager { display: none !important; }
+    .app { display: block; }
+    .main { display: block; }
+    .content { padding: 0; max-width: none; }
+    body { background: #fff; }
+    .card, .ops-stat { box-shadow: none; break-inside: avoid; }
+    .table-wrap { overflow: visible; }
+    .data-table { min-width: 0; font-size: 10px; }
+}

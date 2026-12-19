@@ -157,6 +157,7 @@ public interface PlanWorkflowMapper {
     int markSigned(@Param("runId") long runId, @Param("at") LocalDateTime at);
 
     @Select("""
+            <script>
             SELECT COUNT(*)
             FROM app_user u
             WHERE u.active = 1
@@ -165,6 +166,7 @@ public interface PlanWorkflowMapper {
                   WHERE d.user_id = u.id AND d.permission_code = #{permissionCode}
                     AND d.effect = 'DENY'
               )
+              <if test="excludeUserId != null">AND u.id != #{excludeUserId}</if>
               AND (
                   EXISTS (SELECT 1 FROM role_permission rp
                            WHERE rp.role = u.role AND rp.permission_code = #{permissionCode})
@@ -176,6 +178,44 @@ public interface PlanWorkflowMapper {
                              WHERE a.user_id = u.id AND a.permission_code = #{permissionCode}
                                AND a.effect = 'ALLOW')
               )
+              <choose>
+                  <when test="allLines">
+                      AND (
+                          u.data_scope = 'ALL'
+                          <if test="!lineCodes.isEmpty()">
+                              OR (
+                                  u.data_scope IN ('LINE', 'LINE_SELF')
+                                  <foreach collection="lineCodes" item="lineCode">
+                                      AND EXISTS (
+                                          SELECT 1 FROM user_line_scope uls
+                                          WHERE uls.user_id = u.id
+                                            AND uls.line_code = #{lineCode,jdbcType=VARCHAR}
+                                      )
+                                  </foreach>
+                              )
+                          </if>
+                      )
+                  </when>
+                  <otherwise>
+                      AND (
+                          u.data_scope = 'ALL'
+                          <foreach collection="lineCodes" item="lineCode">
+                              OR (
+                                  u.data_scope IN ('LINE', 'LINE_SELF')
+                                  AND EXISTS (
+                                      SELECT 1 FROM user_line_scope uls
+                                      WHERE uls.user_id = u.id
+                                        AND uls.line_code = #{lineCode,jdbcType=VARCHAR}
+                                  )
+                              )
+                          </foreach>
+                      )
+                  </otherwise>
+              </choose>
+            </script>
             """)
-    int countEffectivePermission(@Param("permissionCode") String permissionCode);
+    int countAvailablePermissionHolders(@Param("permissionCode") String permissionCode,
+                                         @Param("lineCodes") List<String> lineCodes,
+                                         @Param("allLines") boolean allLines,
+                                         @Param("excludeUserId") Long excludeUserId);
 }

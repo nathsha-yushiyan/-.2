@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>车间电子看板 · 一木乐业机加排产</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23ff6900'/%3E%3Cpath d='M8 22V10l8 7 8-7v12' fill='none' stroke='white' stroke-width='2.5' stroke-linejoin='round'/%3E%3C/svg%3E">
+    <link rel="stylesheet" href="/styles.css">
+    <link rel="stylesheet" href="/batch.css">
+    <link rel="stylesheet" href="/operations.css">
+    <link rel="stylesheet" href="/readability.css">
+</head>
+<body data-page="board">
+<div class="app">
+    <aside class="sidebar">
+        <div class="brand">
+            <div class="brand-mark">AI</div>
+            <div><div class="brand-title">一木乐业机加排产</div><div class="brand-sub">YIMU APS</div></div>
+        </div>
+        <nav class="nav" id="desktopNav" aria-label="主导航"></nav>
+        <div class="side-foot"><div id="userBox"></div><div><span class="status-dot"></span>仅展示当前已发布版本</div></div>
+    </aside>
+    <main class="main">
+        <header class="topbar">
+            <div>
+                <h1 class="page-title">车间电子看板</h1>
+                <p class="page-sub">按产线、设备和时间窗查看已发布任务；风险、替代设备、未分配与冻结状态随任务展示。</p>
+            </div>
+            <div class="top-actions no-print">
+                <button class="btn" id="printBtn" type="button">打印</button>
+                <button class="btn" id="refreshBtn" type="button">刷新</button>
+            </div>
+        </header>
+        <div class="content">
+            <div class="snapshot-notice ops-notice" id="boardMessage" hidden></div>
+            <section class="card batch-toolbar no-print">
+                <form class="ops-filter-grid" id="filterForm" style="width:100%">
+                    <label class="form-field"><span>产线</span><select class="select" id="filterLine"><option value="">全部可访问产线</option></select></label>
+                    <label class="form-field"><span>设备编号</span><input class="input" id="filterEquipment" placeholder="精确设备编号"></label>
+                    <label class="form-field"><span>时间窗</span><select class="select" id="filterMode">
+                        <option value="UPCOMING">当前及未来 12 小时</option>
+                        <option value="CURRENT_SHIFT">当前班次</option>
+                        <option value="NEXT_SHIFT">下一班次</option>
+                        <option value="TODAY">今天</option>
+                        <option value="NEXT_24H">未来 24 小时</option>
+                        <option value="CUSTOM">自定义范围</option>
+                    </select></label>
+                    <label class="form-field ops-window-toggle" id="fromField" hidden><span>开始时间</span><input class="input" id="filterFrom" type="datetime-local"></label>
+                    <label class="form-field ops-window-toggle" id="toField" hidden><span>结束时间</span><input class="input" id="filterTo" type="datetime-local"></label>
+                    <label class="ops-check-field"><input id="autoRefresh" type="checkbox" checked>自动刷新</label>
+                    <div class="ops-filter-actions">
+                        <button class="btn" id="resetBtn" type="button">重置</button>
+                        <button class="btn primary" type="submit">查询</button>
+                    </div>
+                </form>
+            </section>
+            <section class="card ops-notice">
+                <div class="ops-board-meta" id="boardMeta">正在读取当前发布版本…</div>
+            </section>
+            <section class="ops-stats" id="boardStats"></section>
+            <section class="card">
+                <div class="card-head"><div><div class="card-title"><span class="bar"></span>任务看板</div>
+                    <div class="card-sub" id="resultSummary">只显示与所选时间窗有交集的已发布任务。</div></div></div>
+                <div class="table-wrap">
+                    <table class="data-table">
+                        <thead><tr><th>计划时间</th><th>订单 / 产品</th><th>产线 / 设备</th><th>工序 / 批次</th><th>人员</th><th>数量 / 进度</th><th>状态</th><th>风险与提示</th><th>交期 / 齐套</th></tr></thead>
+                        <tbody id="boardRows"><tr><td colspan="9" class="empty">正在读取看板任务…</td></tr></tbody>
+                    </table>
+                </div>
+            </section>
+            <section class="card" style="margin-top:16px">
+                <div class="card-head"><div><div class="card-title"><span class="bar"></span>审批与签收记录</div>
+                    <div class="card-sub">此处只读；电子签收请在“审批与签收”页面完成。</div></div></div>
+                <div class="table-wrap" id="signatureList"><div class="empty">正在读取签收记录…</div></div>
+            </section>
+        </div>
+    </main>
+</div>
+<nav class="mobile-nav" aria-label="移动端导航"><div class="mobile-nav-in" id="mobileNavIn"></div></nav>
+<script src="/common.js" defer></script>
+<script src="/board.js" defer></script>
+</body>
+</html>

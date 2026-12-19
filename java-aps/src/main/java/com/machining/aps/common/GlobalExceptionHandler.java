@@ -1,5 +1,6 @@
 package com.machining.aps.common;
 
+import com.machining.aps.schedule.FrozenPlanConflictException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
@@ -76,6 +77,12 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiError> handleNoResource(NoResourceFoundException exception) {
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
                 .body(new ApiError("NOT_FOUND", "请求的资源不存在", Map.of()));
+    }
+
+    @ExceptionHandler(FrozenPlanConflictException.class)
+    public ResponseEntity<ApiError> handleFrozenConflict(FrozenPlanConflictException exception) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(new ApiError("FROZEN_PLAN_CONFLICT", exception.getMessage(), Map.of()));
     }
 
     @ExceptionHandler(DuplicateKeyException.class)

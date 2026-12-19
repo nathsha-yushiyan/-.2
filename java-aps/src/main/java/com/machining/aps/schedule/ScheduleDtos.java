@@ -3,6 +3,7 @@ package com.machining.aps.schedule;
 import com.machining.aps.schedule.ScheduleModels.Comparison;
 import com.machining.aps.schedule.ScheduleModels.Metrics;
 import com.machining.aps.schedule.ScheduleModels.ResourceLoad;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
@@ -22,6 +23,32 @@ public final class ScheduleDtos {
             String note,
 
             Long parentRunId
+    ) {
+    }
+
+    public record PublishRequest(Boolean acknowledgeUnassigned) {
+    }
+
+    public record TaskLockRequest(
+            @NotBlank(message = "请填写锁定或解锁原因")
+            @Size(max = 500, message = "原因不能超过 500 个字符")
+            String reason,
+
+            @Pattern(regexp = "LOT|ORDER", message = "锁作用域必须为 LOT 或 ORDER")
+            String scope
+    ) {
+    }
+
+    public record TaskLockView(
+            long taskId,
+            long runId,
+            long orderId,
+            long orderOperationId,
+            long lotId,
+            String scope,
+            boolean lotLocked,
+            boolean orderLocked,
+            boolean locked
     ) {
     }
 
@@ -60,7 +87,8 @@ public final class ScheduleDtos {
             String note,
             LocalDateTime createdAt,
             LocalDateTime publishedAt,
-            MetricsView metrics
+            MetricsView metrics,
+            boolean scopeFiltered
     ) {
     }
 
@@ -113,14 +141,36 @@ public final class ScheduleDtos {
             int remainingQty,
             LocalDateTime completionAt,
             Long lateMinutes,
-            String risk
+            String risk,
+            String lineCode,
+            String lineSource
     ) {
+        public static final String LINE_PLAN_SNAPSHOT = "PLAN_SNAPSHOT";
+        public static final String LINE_CURRENT_ORDER = "CURRENT_ORDER";
+        public static final String LINE_UNRECORDED = "UNRECORDED";
+
         public static OrderOutcomeView from(ScheduleModels.OrderResult result) {
             return new OrderOutcomeView(result.orderId(), result.orderKey(),
                     result.order().productName(), result.dueAt(), result.order().effectiveDueAt(),
                     result.order().orderDate(),
                     result.order().materialReady(), result.order().programReady(),
-                    result.remainingQty(), result.completionAt(), result.lateMinutes(), result.risk());
+                    result.remainingQty(), result.completionAt(), result.lateMinutes(), result.risk(),
+                    result.order().lineCode(), LINE_PLAN_SNAPSHOT);
+        }
+
+        public OrderOutcomeView withCurrentOrderLine(String currentLineCode) {
+            if (lineCode != null && !lineCode.isBlank()) {
+                return lineSource == null || lineSource.isBlank()
+                        ? new OrderOutcomeView(orderId, orderKey, productName, dueAt, internalDueAt,
+                                orderDate, materialReady, programReady, remainingQty, completionAt,
+                                lateMinutes, risk, lineCode, LINE_PLAN_SNAPSHOT)
+                        : this;
+            }
+            String source = currentLineCode == null || currentLineCode.isBlank()
+                    ? LINE_UNRECORDED : LINE_CURRENT_ORDER;
+            return new OrderOutcomeView(orderId, orderKey, productName, dueAt, internalDueAt,
+                    orderDate, materialReady, programReady, remainingQty, completionAt,
+                    lateMinutes, risk, currentLineCode, source);
         }
     }
 
@@ -128,7 +178,8 @@ public final class ScheduleDtos {
             RunView run,
             List<TaskView> tasks,
             List<OrderOutcomeView> orders,
-            Comparison comparison
+            Comparison comparison,
+            ScheduleValidator.Report validation
     ) {
     }
 

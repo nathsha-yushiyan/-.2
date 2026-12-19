@@ -10,7 +10,7 @@
         {page: 'alerts', href: '/alerts.html', icon: 'warning', label: '预警中心', roles: MANAGEMENT_ROLES, permission: 'alert:view', group: '经营分析'},
         {page: 'orders', href: '/index.html', icon: 'orders', label: '订单与交期', roles: MANAGEMENT_ROLES, permission: 'order:view', group: '计划与准备'},
         {page: 'gantt', href: '/gantt.html', icon: 'gantt', label: '排产甘特图', roles: MANAGEMENT_ROLES, permission: 'schedule:view', group: '计划与准备'},
-        {page: 'approvals', href: '/approvals.html', icon: 'check', label: '计划审批与签收', roles: MANAGEMENT_ROLES, anyPermissions: ['plan:submit', 'plan:approve', 'plan:sign'], group: '计划与准备'},
+        {page: 'approvals', href: '/approvals.html', icon: 'check', label: '计划审批与签收', roles: MANAGEMENT_ROLES, anyPermissions: ['plan:submit', 'plan:approve', 'plan:sign', 'schedule:publish'], group: '计划与准备'},
         {page: 'workflow', href: '/workflow.html', icon: 'edit', label: '异常与变更审批', roles: MANAGEMENT_ROLES, anyPermissions: ['order:view', 'order:edit', 'exception:view', 'exception:edit', 'process:edit', 'urgent:decide', 'overtime:approve', 'worktime:approve', 'due:change'], group: '计划与准备'},
         {page: 'exceptions', href: '/exceptions.html', icon: 'scenario', label: '异常模拟与重排', roles: MANAGEMENT_ROLES, permission: 'exception:view', group: '计划与准备'},
         {page: 'readiness', href: '/readiness.html', icon: 'clock', label: '齐套与准备', roles: MANAGEMENT_ROLES, permission: 'readiness:view', group: '计划与准备'},
@@ -23,11 +23,11 @@
         {page: 'routes', href: '/routes.html', icon: 'edit', label: '产线与工序预设', roles: MANAGEMENT_ROLES, permission: 'master:view', group: '主数据'},
         {page: 'resources', href: '/resources.html', icon: 'capacity', label: '产能与人员', roles: MANAGEMENT_ROLES, permission: 'master:view', group: '主数据'},
         {page: 'maintenance', href: '/maintenance.html', icon: 'clock', label: '设备保养', roles: MANAGEMENT_ROLES, permission: 'maintenance:view', group: '主数据'},
-        {page: 'imports', href: '/imports.html', icon: 'download', label: 'Excel 导入', roles: MANAGEMENT_ROLES, permission: 'import:manage', group: '系统管理'},
+        {page: 'imports', href: '/imports.html', icon: 'download', label: 'Excel 导入', roles: MANAGEMENT_ROLES, permission: 'import:manage', allDataScope: true, group: '系统管理'},
         {page: 'settings', href: '/settings.html', icon: 'edit', label: '系统设置', roles: ['ADMIN'], permission: 'settings:manage', group: '系统管理'},
         {page: 'users', href: '/users.html', icon: 'user', label: '账号与岗位权限', roles: ['ADMIN'], permission: 'user:manage', group: '系统管理'}
     ];
-    // 比赛已明确只验收 PC 端；保留旧移动导航容器，但不继续扩展手机页面。
+    // 当前版本聚焦 PC 端；保留旧移动导航容器，但不继续扩展手机页面。
     const MOBILE_PAGES = [];
     const ICON_PATHS = {
         dashboard: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
@@ -152,6 +152,7 @@
 
     function canAccessItem(user, item) {
         if (!user) return false;
+        if (item.allDataScope && user.dataScope !== 'ALL') return false;
         if (Array.isArray(user.permissions)) {
             if (item.anyPermissions) {
                 return item.anyPermissions.some(code => user.permissions.includes(code));

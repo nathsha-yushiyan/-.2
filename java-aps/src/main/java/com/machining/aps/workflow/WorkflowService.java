@@ -6,9 +6,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.machining.aps.audit.AuditService;
 import com.machining.aps.auth.AppUserDetails;
 import com.machining.aps.auth.CurrentUser;
+import com.machining.aps.auth.OrderDataScope;
 import com.machining.aps.auth.RbacService;
 import com.machining.aps.common.ApiException;
 import com.machining.aps.common.BusinessClock;
+import com.machining.aps.common.LineAccess;
 import com.machining.aps.quality.QualityOrderAccess;
 import com.machining.aps.quality.QualityOrderAccess.OrderScope;
 import com.machining.aps.schedule.ScheduleDtos.UrgentImpactView;
@@ -56,7 +58,9 @@ public class WorkflowService {
 
     private final WorkflowMapper mapper;
     private final QualityOrderAccess orderAccess;
+    private final OrderDataScope orderDataScope;
     private final RbacService rbacService;
+    private final LineAccess lineAccess;
     private final SettingsService settingsService;
     private final AuditService auditService;
     private final BusinessClock clock;
@@ -64,12 +68,15 @@ public class WorkflowService {
     private final ScheduleService scheduleService;
 
     public WorkflowService(WorkflowMapper mapper, QualityOrderAccess orderAccess,
-                           RbacService rbacService, SettingsService settingsService,
+                           OrderDataScope orderDataScope, RbacService rbacService,
+                           LineAccess lineAccess, SettingsService settingsService,
                            AuditService auditService, BusinessClock clock,
                            ObjectMapper objectMapper, ScheduleService scheduleService) {
         this.mapper = mapper;
         this.orderAccess = orderAccess;
+        this.orderDataScope = orderDataScope;
         this.rbacService = rbacService;
+        this.lineAccess = lineAccess;
         this.settingsService = settingsService;
         this.auditService = auditService;
         this.clock = clock;
@@ -81,10 +88,31 @@ public class WorkflowService {
         AppUserDetails user = currentUser();
         String status = normalizeStatus(rawStatus);
         String type = normalizeType(rawType, false);
+        int safeLimit = Math.max(1, Math.min(limit, 200));
+        int batchSize = Math.max(50, safeLimit);
+        long beforeId = Long.MAX_VALUE;
+        Map<String, Set<String>> personLines = null;
         List<RequestView> result = new ArrayList<>();
-        for (RequestRow row : mapper.selectRequests(status, type, Math.max(1, Math.min(limit, 200)))) {
-            if (canView(user, row)) {
-                result.add(toView(row, false));
+        while (result.size() < safeLimit) {
+            List<RequestRow> rows = mapper.selectRequests(status, type, batchSize, beforeId);
+            if (rows.isEmpty()) {
+                break;
+            }
+            for (RequestRow row : rows) {
+                if (personLines == null && "OVERTIME".equals(row.requestType())) {
+                    // Build the person index at most once per list instead of once per PERSON request.
+                    personLines = lineAccess.personLineIndex();
+                }
+                if (canView(user, row, personLines)) {
+                    result.add(toView(row, false));
+                    if (result.size() >= safeLimit) {
+                        break;
+                    }
+                }
+            }
+            beforeId = rows.get(rows.size() - 1).id();
+            if (rows.size() < batchSize) {
+                break;
             }
         }
         return result;
@@ -92,7 +120,7 @@ public class WorkflowService {
 
     public RequestView get(long id) {
         RequestRow row = requireRequest(id);
-        if (!canView(currentUser(), row)) {
+        if (!canView(currentUser(), row, null)) {
             throw ApiException.forbidden("WORKFLOW_VIEW_DENIED", "当前账号无权查看该申请");
         }
         return toView(row, true);
@@ -108,9 +136,10 @@ public class WorkflowService {
             return resourceOptions(user);
         }
 
-        boolean allScopes = "ALL".equals(user.dataScope());
-        List<String> lineCodes = List.copyOf(user.lineCodes());
-        if (!allScopes && lineCodes.isEmpty()) {
+        OrderDataScope.LineFilter orderScope = orderDataScope.orderLineFilter(user);
+        boolean allScopes = !orderScope.restricted();
+        List<String> lineCodes = List.copyOf(orderScope.lineCodes());
+        if (orderScope.restricted() && lineCodes.isEmpty()) {
             return new OptionsView(List.of(), List.of(), List.of(), List.of(), false);
         }
         String keyword = trimToNull(rawKeyword);
@@ -145,10 +174,19 @@ public class WorkflowService {
                 .map(code -> new EquipmentOption(code, equipmentNames.get(code),
                         List.copyOf(equipmentLines.get(code))))
                 .toList();
-        List<PersonOption> people = mapper.selectPersonOptions().stream()
-                .filter(row -> allScopes || rbacService.canAccessLine(user, row.lineCode()))
-                .map(row -> new PersonOption(row.code(), row.name(), row.lineCode()))
-                .toList();
+        List<PersonOption> people;
+        if (allScopes) {
+            people = mapper.selectPersonOptions().stream()
+                    .map(row -> new PersonOption(row.code(), row.name(), row.lineCode()))
+                    .toList();
+        } else {
+            Map<String, Set<String>> personLines = lineAccess.personLineIndex();
+            people = mapper.selectPersonOptions().stream()
+                    .filter(row -> lineAccess.canAccessPerson(user, row.code(), personLines))
+                    .map(row -> new PersonOption(row.code(), row.name(),
+                            visiblePersonLine(user, row.lineCode(), row.code(), personLines)))
+                    .toList();
+        }
         List<GroupOption> groups = mapper.selectGroupOptions().stream()
                 .filter(row -> allScopes || rbacService.canAccessLine(user, row.lineCode()))
                 .map(row -> new GroupOption(row.code(), row.name(), row.lineCode()))
@@ -230,7 +268,7 @@ public class WorkflowService {
                 throw ApiException.badRequest("请选择订单");
             }
             OrderScope accessible = orderAccess.requireAccessibleOrder(request.orderId());
-            WorkflowOrderRow order = mapper.lockOrder(request.orderId());
+            WorkflowOrderRow order = lockAccessibleOrder(user, request.orderId());
             assertOrderMutable(order);
             payload.put("orderId", order.id());
             payload.put("productionNo", order.productionNo());
@@ -385,8 +423,14 @@ public class WorkflowService {
         }
         Map<String, Object> payload = readPayload(request.payloadJson());
         assertPayloadAccessible(user, payload);
+        WorkflowOrderRow lockedOrder = null;
+        if (payload.get("orderId") instanceof Number orderId) {
+            // Lock and re-check both approval and rejection before changing request state.
+            lockedOrder = lockAccessibleOrder(user, orderId.longValue());
+        }
         LocalDateTime now = clock.now();
-        Map<String, Object> effect = approved ? applyApprovedEffect(request, payload, user, now) : Map.of();
+        Map<String, Object> effect = approved
+                ? applyApprovedEffect(request, payload, lockedOrder, user, now) : Map.of();
         int updated = mapper.decideRequest(id, approved ? "APPROVED" : "REJECTED",
                 user.id(), comment, now);
         if (updated != 1) {
@@ -404,6 +448,7 @@ public class WorkflowService {
 
     private Map<String, Object> applyApprovedEffect(RequestRow request,
                                                      Map<String, Object> payload,
+                                                     WorkflowOrderRow lockedOrder,
                                                      AppUserDetails user,
                                                      LocalDateTime now) {
         String type = request.requestType();
@@ -425,10 +470,10 @@ public class WorkflowService {
         }
 
         long orderId = ((Number) payload.get("orderId")).longValue();
-        WorkflowOrderRow order = mapper.lockOrder(orderId);
-        if (order == null) {
-            throw ApiException.notFound("订单不存在");
+        if (lockedOrder == null || lockedOrder.id() != orderId) {
+            throw new IllegalStateException("Order must be locked before applying approval");
         }
+        WorkflowOrderRow order = lockedOrder;
         assertOrderMutable(order);
         assertOrderUnchanged(type, order, payload);
 
@@ -504,17 +549,30 @@ public class WorkflowService {
         }
     }
 
-    private boolean canView(AppUserDetails user, RequestRow row) {
-        if (row.requestedBy() == user.id()
-                || (row.decidedBy() != null && row.decidedBy() == user.id())) {
+    private boolean canView(AppUserDetails user, RequestRow row,
+                            Map<String, Set<String>> personLines) {
+        return canViewRequest(user, row.requestType(), row.requestedBy(), row.decidedBy(),
+                row.payloadJson(), personLines);
+    }
+
+    /**
+     * Same object-level visibility rule for request lists and alert cards.
+     * Participation history is visible to requesters and past deciders; other users
+     * need a view/decision permission and current order/resource line access.
+     */
+    public boolean canViewRequest(AppUserDetails user, String requestType, long requestedBy,
+                                  Long decidedBy, String payloadJson,
+                                  Map<String, Set<String>> personLines) {
+        if (requestedBy == user.id()
+                || (decidedBy != null && decidedBy == user.id())) {
             return true;
         }
-        if (!user.hasPermission(viewPermission(row.requestType()))
-                && !user.hasPermission(decisionPermission(row.requestType()))) {
-            return false;
-        }
         try {
-            assertPayloadAccessible(user, readPayload(row.payloadJson()));
+            if (!user.hasPermission(viewPermission(requestType))
+                    && !user.hasPermission(decisionPermission(requestType))) {
+                return false;
+            }
+            assertPayloadAccessible(user, readPayload(payloadJson), personLines);
             return true;
         } catch (ApiException | IllegalArgumentException ex) {
             return false;
@@ -522,6 +580,11 @@ public class WorkflowService {
     }
 
     private void assertPayloadAccessible(AppUserDetails user, Map<String, Object> payload) {
+        assertPayloadAccessible(user, payload, null);
+    }
+
+    private void assertPayloadAccessible(AppUserDetails user, Map<String, Object> payload,
+                                         Map<String, Set<String>> personLines) {
         if (payload.get("orderId") != null) {
             long orderId = ((Number) payload.get("orderId")).longValue();
             OrderScope order = orderAccess.requireOrder(orderId);
@@ -533,11 +596,17 @@ public class WorkflowService {
         }
         String resourceType = text(payload, "resourceType");
         String resourceCode = text(payload, "resourceCode");
-        assertResourceAccessible(user, resourceType, resourceCode);
+        assertResourceAccessible(user, resourceType, resourceCode, personLines);
     }
 
     private void assertResourceAccessible(AppUserDetails user,
                                           String resourceType, String resourceCode) {
+        assertResourceAccessible(user, resourceType, resourceCode, null);
+    }
+
+    private void assertResourceAccessible(AppUserDetails user,
+                                          String resourceType, String resourceCode,
+                                          Map<String, Set<String>> personLines) {
         if ("ALL".equals(resourceType)) {
             if (!"ALL".equals(user.dataScope())) {
                 throw ApiException.forbidden("WORKFLOW_RESOURCE_SCOPE_DENIED",
@@ -551,7 +620,8 @@ public class WorkflowService {
         boolean accessible = switch (resourceType) {
             case "EQUIPMENT" -> mapper.selectEquipmentLines(resourceCode).stream()
                     .anyMatch(line -> rbacService.canAccessLine(user, line));
-            case "PERSON" -> rbacService.canAccessLine(user, mapper.selectPersonLine(resourceCode));
+            case "PERSON" -> lineAccess.canAccessPerson(user, resourceCode,
+                    personLines == null ? lineAccess.personLineIndex() : personLines);
             case "GROUP" -> rbacService.canAccessLine(user, mapper.selectGroupLine(resourceCode));
             default -> false;
         };
@@ -559,6 +629,18 @@ public class WorkflowService {
             throw ApiException.forbidden("WORKFLOW_RESOURCE_SCOPE_DENIED",
                     "当前账号无权处理该产线资源的加班申请");
         }
+    }
+
+    private String visiblePersonLine(AppUserDetails user, String groupLine, String personCode,
+                                     Map<String, Set<String>> personLines) {
+        if (rbacService.canAccessLine(user, groupLine)) {
+            return groupLine;
+        }
+        return personLines.getOrDefault(personCode, Set.of()).stream()
+                .filter(line -> rbacService.canAccessLine(user, line))
+                .sorted()
+                .findFirst()
+                .orElse(null);
     }
 
     private void validateResource(String resourceType, String resourceCode) {
@@ -583,6 +665,19 @@ public class WorkflowService {
             throw ApiException.forbidden("WORKFLOW_SELF_APPROVAL_DENIED",
                     "申请人不能审批自己的申请");
         }
+    }
+
+    /** Re-check the current line after locking: order line changes may race the initial read. */
+    private WorkflowOrderRow lockAccessibleOrder(AppUserDetails user, long orderId) {
+        WorkflowOrderRow order = mapper.lockOrder(orderId);
+        if (order == null) {
+            throw ApiException.notFound("订单不存在");
+        }
+        if (!rbacService.canAccessLine(user, order.lineCode())) {
+            throw ApiException.forbidden("WORKFLOW_ORDER_SCOPE_DENIED",
+                    "当前账号无权处理其他产线订单的申请");
+        }
+        return order;
     }
 
     private void assertOrderMutable(WorkflowOrderRow order) {

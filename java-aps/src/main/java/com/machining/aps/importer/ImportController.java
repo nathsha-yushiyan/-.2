@@ -24,7 +24,7 @@ import java.util.List;
 
 @RestController
 @RequestMapping("/api/imports")
-@PreAuthorize("hasAuthority('PERM_import:manage')")
+@PreAuthorize("hasAuthority('PERM_import:manage') and @lineAccess.allLines(principal)")
 public class ImportController {
     private static final byte[] UTF8_BOM = new byte[]{(byte) 0xEF, (byte) 0xBB, (byte) 0xBF};
 
@@ -37,7 +37,6 @@ public class ImportController {
     }
 
     @PostMapping(value = "/preview", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @PreAuthorize("hasAuthority('PERM_import:manage')")
     public PreviewResponse preview(
             @RequestParam("file") MultipartFile file,
             @RequestParam("importType") String importType,
@@ -47,7 +46,6 @@ public class ImportController {
     }
 
     @GetMapping("/{id}")
-    @PreAuthorize("hasAuthority('PERM_import:manage')")
     public BatchDetail get(
             @PathVariable long id,
             @RequestParam(value = "errorsOnly", defaultValue = "false") boolean errorsOnly,
@@ -58,20 +56,17 @@ public class ImportController {
     }
 
     @GetMapping("/{id}/errors.csv")
-    @PreAuthorize("hasAuthority('PERM_import:manage')")
     public ResponseEntity<byte[]> errorsCsv(@PathVariable long id) {
         ImportService.ErrorFile file = importService.errorsCsv(id);
         return csvResponse(file.filename(), file.csv());
     }
 
     @PostMapping("/{id}/commit")
-    @PreAuthorize("hasAuthority('PERM_import:manage')")
     public CommitResponse commit(@PathVariable long id) {
         return commitService.commit(id);
     }
 
     @GetMapping("/templates/{type}")
-    @PreAuthorize("hasAuthority('PERM_import:manage')")
     public ResponseEntity<byte[]> template(@PathVariable String type) {
         ImportType importType = ImportType.parse(type);
         String filename = "import-template-" + importType.name().toLowerCase() + ".csv";
@@ -79,13 +74,11 @@ public class ImportController {
     }
 
     @GetMapping("/mappings")
-    @PreAuthorize("hasAuthority('PERM_import:manage')")
     public List<MappingView> mappings(@RequestParam(value = "type", required = false) String type) {
         return importService.mappings(type);
     }
 
     @PostMapping("/mappings")
-    @PreAuthorize("hasAuthority('PERM_import:manage')")
     public MappingView saveMapping(@Valid @RequestBody SaveMappingRequest request) {
         return importService.saveMapping(request);
     }

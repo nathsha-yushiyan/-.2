@@ -8,6 +8,7 @@
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23ff6900'/%3E%3Cpath d='M8 22V10l8 7 8-7v12' fill='none' stroke='white' stroke-width='2.5' stroke-linejoin='round'/%3E%3C/svg%3E">
     <link rel="stylesheet" href="/styles.css">
     <link rel="stylesheet" href="/schedule.css">
+<link rel="stylesheet" href="/readability.css">
 </head>
 <body data-page="routes">
 <div class="app">
@@ -19,7 +20,7 @@
     <main class="main">
         <header class="topbar">
             <div><h1 class="page-title">产线与工序预设</h1>
-                <p class="page-sub">维护工艺模板的准备工时和单件工时；新订单复制模板，已有订单保留自己的工序快照。</p></div>
+                <p class="page-sub">维护工艺路线所属产线、准备工时和单件工时；新订单复制模板，已有订单保留自己的产线安排与工序快照。</p></div>
             <div class="top-actions">
                 <a class="btn" href="/index.html"><svg class="icon"><use href="#i-orders"/></svg><span>返回订单</span></a>
                 <button class="btn primary" id="refreshRoutesBtn" type="button"><svg class="icon"><use href="#i-refresh"/></svg><span>刷新</span></button>
@@ -28,7 +29,16 @@
         <div class="content">
             <section class="line-grid" id="lineGrid" aria-label="产线筛选"></section>
             <div class="snapshot-notice"><svg class="icon"><use href="#i-warning"/></svg>
-                <span><strong>影响范围：</strong>工时保存后仅用于之后新建订单和新订单的工序快照。当前已存在订单的准备/单件工时不会被静默修改；如需调整在制订单，应走订单工序变更流程并留痕。</span>
+                <span><strong>影响范围：</strong>路线换线和工时保存仅用于之后新建订单。当前已有订单的产线归属、准备/单件工时和工序快照不会被静默修改；如需调整已有订单，请分别在订单详情和订单工序中显式变更并留痕。</span>
+            </div>
+            <div class="master-data-shortcuts" aria-label="主数据维护入口">
+                <strong>新增基础资料：</strong>
+                <a class="btn small" data-permission="master:view" href="/resources.html?type=lines">新增 / 维护产线</a>
+                <a class="btn small" data-permission="master:view" href="/resources.html?type=equipment">新增 / 维护设备</a>
+                <a class="btn small" data-permission="master:view" href="/resources.html?type=people">新增 / 维护人员</a>
+                <a class="btn small" data-permission="master:view" href="/resources.html?type=groups">新增 / 维护班组</a>
+                <a class="btn small" data-permission="import:manage" href="/imports.html?type=ROUTE_HOURS">导入全新工艺路线</a>
+                <span class="form-hint">已有路线在下方直接“编辑工时”或“调整产线”；全新路线及工序通过“工艺工时”Excel 导入创建。新增、编辑操作需要相应写权限。</span>
             </div>
             <section class="card">
                 <div class="card-head">
@@ -38,7 +48,7 @@
                 </div>
                 <div class="route-list" id="routeList"><div class="empty">正在读取…</div></div>
             </section>
-            <p class="footer-note">当前不设置设备效率系数；排产工时 = 准备工时 + 剩余数量 × 单件工时，并按 30 分钟槽向上取整。已开工工序免准备工时。</p>
+            <p class="footer-note">排产按设备 × 工序组效率和单次加工批量计算；未配置时效率为 1、批量为 1。启用换型规则时还可能计入换型时间，任务按 30 分钟槽向上取整；已开工工序免准备工时。</p>
         </div>
     </main>
 </div>

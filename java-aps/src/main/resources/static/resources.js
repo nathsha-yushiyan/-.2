@@ -69,19 +69,35 @@
         return state.showInactive ? rows : rows.filter(row => row.active);
     }
 
+    function safeColor(value) {
+        return /^#[0-9a-fA-F]{6}$/.test(value || '') ? value : '#64748b';
+    }
+
+    function skillLevelOptions(current) {
+        const levels = ['初级', '中级', '高级'];
+        const values = current && !levels.includes(current) ? [...levels, current] : levels;
+        return values.map(level => `<option value="${Aps.esc(level)}"${level === (current || '') ? ' selected' : ''}>${Aps.esc(level)}</option>`).join('');
+    }
+
     function renderTable() {
         const type = state.type;
         const directory = state.directory;
         if (type === 'changeover') return renderChangeoverTable();
         let rows = [];
+        if (type === 'lines') rows = visible(directory?.lines || []);
         if (type === 'equipment') rows = visible(directory?.equipment || []);
         if (type === 'people') rows = visible(directory?.people || []);
         if (type === 'groups') rows = visible(directory?.workGroups || []);
         const loads = loadsFor(type);
         const actionHead = state.canManage ? '<th class="row-actions-head">维护</th>' : '';
         const activeSuffix = state.showInactive ? '（含停用）' : '';
-        el('createResourceBtn').textContent = type === 'equipment' ? '新建设备' : type === 'people' ? '新建人员' : '新建班组';
-        if (type === 'equipment') {
+        el('createResourceBtn').textContent = type === 'lines' ? '新建产线'
+            : type === 'equipment' ? '新建设备'
+            : type === 'people' ? '新建人员' : '新建班组';
+        if (type === 'lines') {
+            el('resourceSub').textContent = `共 ${rows.length} 条产线${activeSuffix}；编号创建后不可改，名称、颜色和停用状态可随时维护`;
+            el('resourceHead').innerHTML = `<tr><th>产线编号</th><th>产线名称</th><th>简称 / 标识色</th><th>说明</th><th>关联设备</th><th>状态</th>${actionHead}</tr>`;
+        } else if (type === 'equipment') {
             el('resourceSub').textContent = `共 ${rows.length} 台设备${activeSuffix}；按当前版本未来 3 天占用排序`;
             el('resourceHead').innerHTML = `<tr><th>设备编号</th><th>名称 / 状态</th><th>设备组</th><th>规格 / 尺寸 / 精度</th><th>所属产线</th><th>效率与批量</th><th>排产分钟</th><th>3 天利用率</th>${actionHead}</tr>`;
         } else if (type === 'people') {
@@ -92,9 +108,9 @@
             el('resourceHead').innerHTML = `<tr><th>班组编号</th><th>班组名称</th><th>所属产线</th><th>状态</th>${actionHead}</tr>`;
         }
 
-        const sorted = type === 'groups' ? rows : [...rows].sort((a, b) =>
+        const sorted = type === 'equipment' || type === 'people' ? [...rows].sort((a, b) =>
             (loads.get(b.code)?.utilization || 0) - (loads.get(a.code)?.utilization || 0)
-            || a.code.localeCompare(b.code));
+            || a.code.localeCompare(b.code)) : rows;
         el('resourceBody').innerHTML = sorted.length ? sorted.map(resource => {
             const load = loads.get(resource.code);
             const percent = load ? Math.round(load.utilization * 100) : null;
@@ -106,10 +122,21 @@
             let cells;
             let actions = '';
             if (state.canManage) {
-                const editKey = type === 'equipment' ? 'edit-equipment' : type === 'people' ? 'edit-person' : 'edit-group';
+                const editKey = type === 'lines' ? 'edit-line'
+                    : type === 'equipment' ? 'edit-equipment'
+                    : type === 'people' ? 'edit-person' : 'edit-group';
                 actions = `<td><button class="btn small" type="button" data-${editKey}="${Aps.esc(resource.code)}">编辑</button></td>`;
             }
-            if (type === 'equipment') {
+            if (type === 'lines') {
+                const equipmentCount = (directory?.equipment || []).filter(item =>
+                    (item.lineCodes || []).includes(resource.code)).length;
+                cells = `<td><span class="machine-code">${Aps.esc(resource.code)}</span></td>
+                    <td><strong>${Aps.esc(resource.name)}</strong></td>
+                    <td><span class="line-name-cell"><i class="line-color-dot" style="background:${safeColor(resource.color)}"></i>${Aps.esc(resource.shortName || resource.name)}</span></td>
+                    <td class="qualification-cell" title="${Aps.esc(resource.description || '')}">${Aps.esc(resource.description || '—')}</td>
+                    <td class="num">${equipmentCount} 台</td>
+                    <td>${Aps.pill(resource.active ? '启用' : '停用', resource.active ? 'green' : 'gray')}</td>`;
+            } else if (type === 'equipment') {
                 const efficiency = (resource.efficiencies || []).map(item =>
                     `${item.operationGroup} ${item.efficiency}× / ${item.batchCapacity}件`).join('；');
                 cells = `<td><span class="machine-code">${Aps.esc(resource.code)}</span></td>
@@ -139,7 +166,7 @@
                     <td>${Aps.pill(resource.active ? '启用' : '停用', resource.active ? 'green' : 'gray')}</td>`;
             }
             return `<tr>${cells}${actions}</tr>`;
-        }).join('') : `<tr><td class="empty" colspan="${type === 'groups' ? 4 : 8}${state.canManage ? 1 : 0}">
+        }).join('') : `<tr><td class="empty" colspan="${({lines: 6, groups: 4, people: 8, equipment: 8})[type] || 8}${state.canManage ? 1 : 0}">
             暂无${state.showInactive ? '' : '启用'}记录${state.canManage ? '，可点击右上角新建' : '，请联系计划员维护主数据'}</td></tr>`;
     }
 
@@ -294,7 +321,7 @@
                 <div class="form-grid">
                     <label class="form-field"><span>人员编号 *</span><input class="input" name="code" value="${Aps.esc(current.code)}" ${creating ? '' : 'readonly'} required minlength="2" maxlength="32" pattern="[A-Za-z0-9_.\\-]{2,32}"></label>
                     <label class="form-field"><span>姓名 *</span><input class="input" name="name" value="${Aps.esc(current.name)}" required maxlength="64"></label>
-                    <label class="form-field"><span>技能等级</span><input class="input" name="skillLevel" value="${Aps.esc(current.skillLevel || '')}" maxlength="32" placeholder="例如 中级 / 高级"></label>
+                    <label class="form-field"><span>技能等级</span><select class="input" name="skillLevel"><option value="">未填写</option>${skillLevelOptions(current.skillLevel)}</select><small>仅作人员档案；不会自动换算排产效率或设备操作资格。</small></label>
                     <label class="form-field"><span>所属班组</span><select class="input" name="groupCode"><option value="">未分组</option>${(state.directory?.workGroups || []).map(group => `<option value="${Aps.esc(group.code)}"${group.code === current.groupCode ? ' selected' : ''}>${Aps.esc(group.name)}（${Aps.esc(group.code)}）</option>`).join('')}</select></label>
                     <label class="form-field"><span>证书编号</span><input class="input" name="certificateNo" value="${Aps.esc(current.certificateNo || '')}" maxlength="64"></label>
                     <label class="form-field"><span>证书有效期至</span><input class="input" type="date" name="certificateValidUntil" value="${Aps.esc(current.certificateValidUntil || '')}"></label>
@@ -324,6 +351,37 @@
                 active: form.elements.active.checked,
                 equipmentCodes: checkedValues(form, 'equipmentCodes')
             }), '人员与资格已保存');
+    }
+
+    function openLineEditor(line) {
+        const creating = !line;
+        const current = line || {code: '', name: '', shortName: '', description: '', color: '#2563eb', active: true};
+        const body = `
+            <div data-form-error class="form-error" hidden></div>
+            <form id="lineForm" autocomplete="off"><div class="form-grid">
+                <label class="form-field"><span>产线编号 *</span><input class="input" name="code" value="${Aps.esc(current.code)}" ${creating ? '' : 'readonly'} required minlength="2" maxlength="32" pattern="[A-Za-z0-9_.\\-]{2,32}" placeholder="例如 flex"><small>${creating ? '创建后不可修改；建议使用稳定的英文或数字编号。' : '编号已被订单、路线或权限引用，不可直接修改；停用后可新建替代产线。'}</small></label>
+                <label class="form-field"><span>产线名称 *</span><input class="input" name="name" value="${Aps.esc(current.name)}" required maxlength="128" placeholder="例如 精密结构件柔性机加线"></label>
+                <label class="form-field"><span>产线简称 *</span><input class="input" name="shortName" value="${Aps.esc(current.shortName)}" required maxlength="64" placeholder="用于甘特产线标题"></label>
+                <label class="form-field"><span>标识颜色 *</span><span class="color-input-line"><input class="input color-input" type="color" name="color" value="${Aps.esc(safeColor(current.color))}"><span>用于甘特产线标题和筛选，不代表任务状态。</span></span></label>
+                <label class="form-field form-field-wide"><span>产线说明</span><input class="input" name="description" value="${Aps.esc(current.description || '')}" maxlength="512" placeholder="主要产品、设备范围或调整说明"></label>
+                <label class="form-field"><span>状态</span><span class="check-item compact"><input type="checkbox" name="active" ${current.active ? 'checked' : ''}><span>启用（停用后不出现在新订单/路线的默认选择中，历史记录仍保留）</span></span></label>
+            </div></form>`;
+        const content = Aps.openModal(creating ? '新建产线' : `编辑产线 · ${current.code}`, body,
+            `<button class="btn" type="button" data-modal-close>取消</button>
+             <button class="btn primary" type="submit" form="lineForm">${creating ? '创建产线' : '保存产线'}</button>`);
+        const form = content.querySelector('#lineForm');
+        bindSubmit(content, form, creating ? '/api/master/lines' : `/api/master/lines/${encodeURIComponent(current.code)}`,
+            creating ? 'POST' : 'PUT', () => {
+                const payload = {
+                    name: form.elements.name.value.trim(),
+                    shortName: form.elements.shortName.value.trim(),
+                    description: form.elements.description.value.trim() || null,
+                    color: form.elements.color.value,
+                    active: form.elements.active.checked
+                };
+                if (creating) payload.code = form.elements.code.value.trim();
+                return payload;
+            }, '产线资料已保存');
     }
 
     function openGroupEditor(group) {
@@ -379,20 +437,26 @@
         if (!button) return;
         state.type = button.dataset.type;
         el('resourceTabs').querySelectorAll('.filter-tab').forEach(tab => tab.classList.toggle('active', tab === button));
+        const url = new URL(location.href);
+        url.searchParams.set('type', state.type);
+        history.replaceState(null, '', url);
         renderTable();
     });
     el('resourceBody').addEventListener('click', event => {
+        const line = event.target.closest('[data-edit-line]');
         const equipment = event.target.closest('[data-edit-equipment]');
         const person = event.target.closest('[data-edit-person]');
         const group = event.target.closest('[data-edit-group]');
         const changeover = event.target.closest('[data-edit-changeover]');
+        if (line) openLineEditor(state.directory.lines.find(item => item.code === line.dataset.editLine));
         if (equipment) openEquipmentEditor(state.directory.equipment.find(item => item.code === equipment.dataset.editEquipment));
         if (person) openPersonEditor(state.directory.people.find(item => item.code === person.dataset.editPerson));
         if (group) openGroupEditor(state.directory.workGroups.find(item => item.code === group.dataset.editGroup));
         if (changeover) openChangeoverRuleEditor((state.rules || []).find(item => String(item.id) === changeover.dataset.editChangeover));
     });
     el('createResourceBtn').addEventListener('click', () => {
-        if (state.type === 'equipment') openEquipmentEditor(null);
+        if (state.type === 'lines') openLineEditor(null);
+        else if (state.type === 'equipment') openEquipmentEditor(null);
         else if (state.type === 'people') openPersonEditor(null);
         else if (state.type === 'groups') openGroupEditor(null);
         else openChangeoverRuleEditor(null);
@@ -407,6 +471,14 @@
         state.canManage = Boolean(user && Aps.hasPermission('master:edit'));
         el('createResourceBtn').hidden = !state.canManage;
         el('inactiveToggleWrap').hidden = !state.canManage;
+
+        const requestedType = new URLSearchParams(location.search).get('type');
+        const requestedTab = requestedType && [...el('resourceTabs').querySelectorAll('[data-type]')]
+            .find(tab => tab.dataset.type === requestedType);
+        if (requestedTab) {
+            state.type = requestedType;
+            el('resourceTabs').querySelectorAll('.filter-tab').forEach(tab => tab.classList.toggle('active', tab === requestedTab));
+        }
         load();
     });
 })();

@@ -110,6 +110,14 @@ public class DemoDataInitializer implements ApplicationRunner {
                         op.name(), op.group(), op.setupMinutes(), op.unitMinutes(),
                         op.plannedQty(), op.completedQty(), 0, opStatus, op.locked()));
             }
+            String lotStatus = "OPEN".equals(status) ? "PENDING" : status;
+            seedMapper.insertLot(saved.id(), "L01", qty, lotStatus);
+            long lotId = seedMapper.lastInsertId();
+            int copied = seedMapper.copyOrderOperationsToLot(lotId, saved.id());
+            if (copied != operations.size()) {
+                throw new IllegalStateException("Demo lot operation snapshot count mismatch for order "
+                        + order.orderKey());
+            }
         }
     }
 }

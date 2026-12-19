@@ -15,11 +15,30 @@
         PENDING: '待加工', IN_PROGRESS: '加工中', COMPLETED: '已完成'
     };
     const SIZE_LABELS = {small: '小型', medium: '中型', long: '长件'};
+    const REVIEW_DECISIONS = {
+        CONTINUE_REPLAN: '继续生产并重排',
+        FINISH_REPORTING: '已加工/待报工，先补齐清尾',
+        RESOLVE_READINESS: '先处理物料、程序或检验',
+        REQUEST_DUE_CHANGE: '客户沟通后发起延期审批',
+        CAPACITY_ACTION: '协调产能、替代线、加班或外协',
+        CUSTOMER_CANCEL: '客户确认取消，另行执行取消',
+        FOLLOW_UP: '已核查，待进一步跟进'
+    };
+    const REVIEW_GUIDE = {
+        CONTINUE_REPLAN: '仍需生产，结合最新实际进度重新试排；不会删除旧计划。',
+        FINISH_REPORTING: '实物已加工或接近完成，先核对合格数量、末道报工和检验，再决定是否清尾。',
+        RESOLVE_READINESS: '缺料、程序或检验尚未解决，先明确责任人和完成时间。',
+        REQUEST_DUE_CHANGE: '客户已同意或需要协商新交期；发起审批，批准后才更新客户交期和内部截止。',
+        CAPACITY_ACTION: '内部产能或路线冲突明显，需要协调替代线、加班、外协或其他产能措施。',
+        CUSTOMER_CANCEL: '只有客户明确确认取消时才使用；保存结论后仍需单独填写原因并确认取消。',
+        FOLLOW_UP: '已完成一次核查，但还需等待客户、现场或相关责任人反馈。'
+    };
 
     const state = {
         page: 1,
         size: 20,
         status: '',
+        overdue: false,
         keyword: '',
         total: 0,
         pages: 1,
@@ -42,14 +61,21 @@
             month: 'long', day: 'numeric', weekday: 'short'
         }).format(new Date());
         el.todayLabel.textContent = `${today} · 数据统一保存`;
-        loadOrders();
         const params = new URLSearchParams(window.location.search);
+        if (params.get('overdue') === '1') {
+            state.overdue = true;
+            document.getElementById('overdueOnly').checked = true;
+        }
+        loadOrders();
         if (params.get('new') === '1') {
             openCreateForm();
             window.history.replaceState({}, '', '/index.html');
         } else if (params.get('orderId')) {
             const orderId = Number(params.get('orderId'));
-            if (Number.isInteger(orderId) && orderId > 0) openDetail(orderId);
+            if (Number.isInteger(orderId) && orderId > 0) {
+                if (params.get('review') === '1') openReview(orderId);
+                else openDetail(orderId);
+            }
         }
     }
 
@@ -72,6 +98,13 @@
         el.nextPageBtn.addEventListener('click', () => changePage(state.page + 1));
         el.pageSizeSelect.addEventListener('change', () => {
             state.size = Number(el.pageSizeSelect.value);
+            state.page = 1;
+            loadOrders();
+        });
+
+        const overdueOnly = document.getElementById('overdueOnly');
+        overdueOnly.addEventListener('change', () => {
+            state.overdue = overdueOnly.checked;
             state.page = 1;
             loadOrders();
         });
@@ -123,6 +156,7 @@
             if (!action) return;
             const id = Number(action.dataset.id);
             if (action.dataset.action === 'detail') openDetail(id);
+            if (action.dataset.action === 'review') openReview(id);
             if (action.dataset.action === 'edit') {
                 const row = state.items.find(item => item.id === id);
                 if (row) openEditForm(row);
@@ -143,6 +177,7 @@
         });
         if (state.keyword) params.set('keyword', state.keyword);
         if (state.status) params.set('status', state.status);
+        if (state.overdue) params.set('overdue', 'true');
 
         const dueFrom = document.getElementById('dueFrom');
         const dueTo = document.getElementById('dueTo');
@@ -178,9 +213,14 @@
 
     function renderOrders() {
         const start = state.total === 0 ? 0 : (state.page - 1) * state.size + 1;
-        const end = Math.min(state.total, start + state.items.length - 1);
-        el.resultSummary.textContent = `共 ${formatNumber(state.total)} 单，当前显示 ${start}–${end}；列表与总数使用相同筛选条件`;
-        el.pageInfo.textContent = `显示 ${start}–${end} / 共 ${formatNumber(state.total)} 单`;
+        const end = state.total === 0 ? 0 : Math.min(state.total, start + state.items.length - 1);
+        const visibleRange = state.total === 0
+            ? '当前无匹配订单'
+            : `当前显示 ${start}–${end}`;
+        el.resultSummary.textContent = `共 ${formatNumber(state.total)} 单，${visibleRange}；列表与总数使用相同筛选条件`;
+        el.pageInfo.textContent = state.total === 0
+            ? '共 0 单'
+            : `显示 ${start}–${end} / 共 ${formatNumber(state.total)} 单`;
         el.pageNumber.textContent = `${state.page} / ${state.pages}`;
         el.prevPageBtn.disabled = state.page <= 1;
         el.nextPageBtn.disabled = state.page >= state.pages;
@@ -195,6 +235,7 @@
             const progress = progressInfo(order);
             const status = statusMeta(order.status);
             const due = dueInfo(order);
+            const mutable = isMutable(order.status);
             return `
                 <tr>
                     <td>
@@ -225,7 +266,8 @@
                     <td>
                         <div class="row-actions">
                             <button class="btn small" data-action="detail" data-id="${order.id}">详情</button>
-                            <button class="btn small" data-action="edit" data-id="${order.id}" data-roles="ADMIN,PLANNER">改交期/数量</button>
+                            <button class="btn small" data-action="review" data-id="${order.id}">逾期核查</button>
+                            ${mutable ? `<button class="btn small" data-action="edit" data-id="${order.id}" data-permission="order:edit">改交期/数量</button>` : ''}
                         </div>
                     </td>
                 </tr>`;
@@ -235,6 +277,7 @@
             const progress = progressInfo(order);
             const status = statusMeta(order.status);
             const due = dueInfo(order);
+            const mutable = isMutable(order.status);
             return `
                 <article class="order-card">
                     <div class="order-card-top">
@@ -255,7 +298,8 @@
                         <span class="${due.overdue ? 'text-red' : ''}">交期 ${esc(formatDateTime(order.dueAt))} · ${esc(due.label)}</span>
                         <span class="order-card-actions">
                             <button class="btn small" data-action="detail" data-id="${order.id}">详情</button>
-                            <button class="btn small" data-action="edit" data-id="${order.id}" data-roles="ADMIN,PLANNER">修改</button>
+                            <button class="btn small" data-action="review" data-id="${order.id}">核查</button>
+                            ${mutable ? `<button class="btn small" data-action="edit" data-id="${order.id}" data-permission="order:edit">修改</button>` : ''}
                         </span>
                     </div>
                 </article>`;
@@ -271,6 +315,7 @@
             const equipment = resources?.equipment || [];
             const status = statusMeta(order.status);
             const progress = progressInfo(order);
+            const mutable = isMutable(order.status);
             const operations = order.operations.map(op => {
                 const started = op.locked || op.completedQty > 0 || op.scrapQty > 0;
                 const designationEditor = Aps.hasPermission('schedule:edit') && !started ? `
@@ -292,6 +337,7 @@
                         </div>
                         <div class="route-meta">${esc(GROUP_LABELS[op.operationGroup] || op.operationGroup)} · 准备 ${formatMinutes(op.setupMinutes)} 分钟 · 单件 ${formatMinutes(op.unitMinutes)} 分钟</div>
                         <div class="route-meta">报工进度 ${formatNumber(op.completedQty)} / ${formatNumber(op.plannedQty)} 件${op.scrapQty ? ` · 不合格 ${op.scrapQty} 件` : ''}</div>
+                        <div class="route-meta">实际开工 ${formatDateTime(op.actualStartAt)} · 实际完工 ${formatDateTime(op.actualEndAt)} · 设备 ${esc(op.actualEquipmentCode || '—')} · 人员 ${esc(op.actualPersonCode || '—')}</div>
                         ${designationEditor}
                     </div>
                     <div class="route-time">${op.completedQty >= op.plannedQty ? '已完成' : `${Math.round(op.completedQty / op.plannedQty * 100)}%`}</div>
@@ -314,6 +360,7 @@
                         ${detailItem('订单数量', `${order.qty} 件`)}
                         ${detailItem('工件尺寸', SIZE_LABELS[order.sizeCode] || order.sizeCode)}
                         ${detailItem('交期', formatDateTime(order.dueAt))}
+                        ${detailItem('下单时计划截止', formatDateTime(order.plannedDueAt))}
                         ${detailItem('下单时间', formatDateTime(order.orderDate))}
                         ${detailItem('就绪时间', formatDateTime(order.readyAt))}
                         ${detailItem('产线', order.lineName)}
@@ -329,9 +376,13 @@
                 </div>
                 <div class="modal-foot">
                     <button class="btn" data-action="close-modal">关闭</button>
-                    <button class="btn primary" id="editFromDetailBtn" data-roles="ADMIN,PLANNER">修改交期 / 数量</button>
+                    <button class="btn" id="reviewFromDetailBtn">逾期核查 / 处理记录</button>
+                    ${mutable ? '<button class="btn primary" id="editFromDetailBtn" data-permission="order:edit">修改交期 / 数量 / 产线</button>' : ''}
                 </div>`);
-            document.getElementById('editFromDetailBtn').addEventListener('click', () => openEditForm(order));
+            document.getElementById('reviewFromDetailBtn')
+                .addEventListener('click', () => openReview(order.id));
+            document.getElementById('editFromDetailBtn')
+                ?.addEventListener('click', () => openEditForm(order));
             el.modalContent.querySelectorAll('[data-designated-save]').forEach(button => {
                 button.addEventListener('click', async () => {
                     const seqNo = Number(button.dataset.seq);
@@ -361,8 +412,237 @@
         }
     }
 
+    async function openReview(id) {
+        let review;
+        let user;
+        try {
+            [review, user] = await Promise.all([
+                api(`/api/orders/${id}/overdue-review`),
+                Aps.whenUserReady()
+            ]);
+        } catch (error) {
+            toast(error.message, 'warn');
+            return;
+        }
+        const canEdit = Boolean(user && Aps.hasPermission('order:edit'));
+        const active = isMutable(review.status);
+        const status = statusMeta(review.status);
+        const plan = review.publishedPlan;
+        const planHtml = plan ? `
+            <div class="review-plan-facts">
+                <strong>最新全局已发布版本 #${plan.runId}</strong>
+                <span>发布时间：${esc(formatDateTime(plan.publishedAt))}</span>
+                <div class="review-metrics">
+                    <span>本订单任务 <b>${formatNumber(plan.taskCount)}</b></span>
+                    <span>未分配 <b>${formatNumber(plan.unassignedCount)}</b></span>
+                    <span>锁定 <b>${formatNumber(plan.lockedCount)}</b></span>
+                    <span>冻结 <b>${formatNumber(plan.frozenCount)}</b></span>
+                    <span>本排产最晚结束 <b>${esc(formatDateTime(plan.lastEndAt))}</b></span>
+                </div>
+                <p>统计口径是“全局最新 PUBLISHED 版本 + 其中本订单的任务”。taskCount 为 0 表示该版本没有本订单任务，不等于本订单从未发布过计划；这里也不包含尚未发布的试排草稿。</p>
+            </div>` : `
+            <div class="review-plan-facts">
+                <strong>当前没有已发布排产版本</strong>
+                <p>需要结合实际进度重新试排；试排后仍须按现有流程审批、签收和发布。</p>
+            </div>`;
+        const operations = (review.operations || []).map(op => `
+            <div class="route-step review-operation">
+                <div class="route-index">${op.seqNo}</div>
+                <div>
+                    <div class="route-name">${esc(op.operationName)}
+                        <span class="op-status ${esc(op.status)}">${esc(OP_STATUS[op.status] || op.status)}</span>
+                        ${op.locked ? '<span class="pill gray">已锁定</span>' : ''}
+                    </div>
+                    <div class="route-meta">合格报工 ${formatNumber(op.completedQty)} / ${formatNumber(op.plannedQty)} 件${op.scrapQty ? ` · 不合格 ${formatNumber(op.scrapQty)}` : ''}</div>
+                    <div class="route-meta">实际开工 ${esc(formatDateTime(op.actualStartAt))} · 实际完工 ${esc(formatDateTime(op.actualEndAt))}</div>
+                    <div class="route-meta">实际设备 ${esc(op.actualEquipmentCode || '—')} · 实际人员 ${esc(op.actualPersonCode || '—')} · 指定设备 ${esc(op.designatedEquipmentCode || '不指定')}</div>
+                </div>
+            </div>`).join('');
+        const history = (review.history || []).map(item => `
+            <details class="review-history-item">
+                <summary>
+                    <strong>${esc(item.decisionLabel || REVIEW_DECISIONS[item.decision] || item.decision)}</strong>
+                    <span>${esc(item.reviewerName || '未知核查人')} · ${esc(formatDateTime(item.createdAt))}</span>
+                </summary>
+                <p class="review-history-note">${esc(item.note)}</p>
+                <details class="review-snapshot">
+                    <summary>查看本次事实快照</summary>
+                    <pre>${esc(JSON.stringify(item.facts, null, 2))}</pre>
+                </details>
+            </details>`).join('');
+
+        const decisionOptions = Object.entries(REVIEW_DECISIONS)
+            .map(([value, label]) => `<option value="${value}">${esc(label)}</option>`).join('');
+        const guide = Object.entries(REVIEW_GUIDE)
+            .map(([value, text]) => `<div><b>${esc(REVIEW_DECISIONS[value])}</b><span>${esc(text)}</span></div>`).join('');
+
+        openModal(`
+            <div class="modal-head">
+                <div class="modal-title-wrap">
+                    <div class="modal-title" id="modalTitle">${esc(review.productionNo)} · 订单核查 <span class="pill ${status.className}">${status.label}</span></div>
+                    <div class="modal-subtitle">${esc(review.customerOrderNo)} · ${esc(review.productName)} · 版本 ${review.version}</div>
+                </div>
+                <button class="btn ghost modal-close" data-action="close-modal" aria-label="关闭"><svg class="icon"><use href="#i-close"/></svg></button>
+            </div>
+            <div class="modal-body review-body">
+                ${review.overdue ? '<div class="review-alert overdue">客户交期已过。核查不等于删除计划，也不会自动改期、取消或重排。</div>' : ''}
+                <div class="review-suggestion">
+                    <div class="detail-section-title">系统核查建议</div>
+                    <strong>${esc(review.suggestion)}</strong>
+                    <div class="form-hint">建议只用于辅助判断，最终结论由核查人根据客户沟通、实物进度和现场情况确认。</div>
+                </div>
+                <div class="detail-grid">
+                    ${detailItem('客户交期 due_at', formatDateTime(review.customerDueAt))}
+                    ${detailItem('内部完工截止', formatDateTime(review.internalDueAt))}
+                    ${detailItem('发货/签收缓冲', `${review.shippingBufferMinutes} 分钟`)}
+                    ${detailItem('下单时计划截止', formatDateTime(review.plannedDueAt))}
+                    ${detailItem('订单 / 末道完成', `${review.qty} / ${review.completedQty} 件`)}
+                    ${detailItem('产线', `${review.lineName || '—'} · ${review.lineCode || '—'}`)}
+                    ${detailItem('物料 / 程序', `${review.materialReady ? '物料齐' : '物料未齐'} / ${review.programReady ? '程序齐' : '程序未齐'}`)}
+                    ${detailItem('待批改期申请', `${review.pendingDueChangeRequests} 条`)}
+                </div>
+                <div class="review-section">
+                    <div class="detail-section-title">已发布计划与锁定 / 冻结</div>
+                    ${planHtml}
+                </div>
+                <div class="review-section">
+                    <div class="detail-section-title">实际进度与工序</div>
+                    <div class="route-list">${operations || '<div class="empty">没有工序</div>'}</div>
+                </div>
+                ${active && canEdit ? `
+                    <div class="review-actions">
+                        <button class="btn" type="button" id="reviewEditBtn">直接改期 / 改量 / 改线</button>
+                        ${review.pendingDueChangeRequests > 0
+                            ? '<a class="btn" href="/workflow.html?type=DUE_CHANGE">查看改期申请</a>'
+                            : `<a class="btn" href="/workflow.html?type=DUE_CHANGE&amp;orderId=${review.orderId}">发起延期审批</a>`}
+                        <button class="btn danger" type="button" id="cancelOrderFromReview">客户确认后取消订单</button>
+                    </div>
+                    <div class="form-hint">直接改期会同时按发货缓冲重算内部截止并记录原因；若企业要求改期必须审批，请使用延期审批。两种方式都不会自动重排或覆盖已发布计划。</div>
+                    <form id="reviewForm" class="review-form">
+                        <div class="form-error-banner" id="formError" hidden></div>
+                        <div class="detail-section-title">保存核查结论</div>
+                        <div class="form-grid">
+                            <div class="form-field">
+                                <label class="form-label" for="decision">核查结论 *</label>
+                                <select class="select" id="decision" name="decision" required>
+                                    <option value="">请选择本次处理结论</option>
+                                    ${decisionOptions}
+                                </select>
+                            </div>
+                            <div class="form-field full">
+                                <label class="form-label" for="reviewNote">核查说明 / 客户沟通结果 / 后续责任人 *</label>
+                                <textarea class="input" id="reviewNote" name="note" rows="3" maxlength="1000" required placeholder="例如：已与客户确认新交期；待生产科核对剩余数量和末道报工；由谁在何时反馈"></textarea>
+                            </div>
+                        </div>
+                        <div class="review-guide"><details><summary>每种结论的含义</summary>${guide}</details></div>
+                        <div class="modal-foot review-submit-foot">
+                            <button class="btn primary" type="submit" id="submitReviewBtn">保存核查记录</button>
+                        </div>
+                    </form>` : `
+                    <div class="snapshot-notice">${active ? '当前账号没有 order:edit 权限，只能查看核查事实和历史，不能保存结论、改期或取消。' : '该订单已关闭，只能查看核查事实和历史；不能再保存新的核查结论、改期、改量、改线或取消。'}</div>
+                `}
+                <div class="review-section">
+                    <div class="detail-section-title">核查历史（最近 20 条）</div>
+                    <div class="review-history">${history || '<div class="empty">尚无核查记录</div>'}</div>
+                </div>
+            </div>
+            <div class="modal-foot">
+                <button class="btn" data-action="close-modal">关闭</button>
+            </div>`);
+
+        document.getElementById('reviewEditBtn')?.addEventListener('click', () => {
+            openEditForm({
+                ...review,
+                id: review.orderId,
+                dueAt: review.customerDueAt
+            }, true);
+        });
+        document.getElementById('cancelOrderFromReview')?.addEventListener('click', () => openCancelForm(review));
+        const form = document.getElementById('reviewForm');
+        form?.addEventListener('submit', async event => {
+            event.preventDefault();
+            clearFormErrors(form);
+            const submit = document.getElementById('submitReviewBtn');
+            const payload = {
+                decision: form.elements.decision.value,
+                note: form.elements.note.value.trim()
+            };
+            submit.disabled = true;
+            submit.textContent = '保存中…';
+            try {
+                await api(`/api/orders/${id}/overdue-reviews`, {
+                    method: 'POST', body: JSON.stringify(payload)
+                });
+                toast('核查结论和事实快照已保存', 'success');
+                await openReview(id);
+            } catch (error) {
+                showFormError(form, error);
+                submit.disabled = false;
+                submit.textContent = '保存核查记录';
+            }
+        });
+    }
+
+    function openCancelForm(review) {
+        const orderId = review.orderId;
+        openModal(`
+            <div class="modal-head">
+                <div>
+                    <div class="modal-title" id="modalTitle">确认取消订单 ${esc(review.productionNo)}</div>
+                    <div class="modal-subtitle">这是独立的人工取消操作，不会根据逾期自动执行</div>
+                </div>
+                <button class="btn ghost modal-close" data-action="close-modal" aria-label="关闭"><svg class="icon"><use href="#i-close"/></svg></button>
+            </div>
+            <form id="cancelOrderForm">
+                <div class="modal-body">
+                    <div class="form-error-banner" id="formError" hidden></div>
+                    <div class="review-alert danger">
+                        取消只把订单状态改为 CANCELLED 并增加版本号；<b>不会删除已发布版本、排产任务、工序或报工</b>，也不会自动取消待批延期、交付、外协等关联事项。已完成、已取消或末道已报满的订单不能取消；取消后也不能直接改交期、数量、产线或自行恢复。
+                    </div>
+                    <div class="form-grid">
+                        <div class="form-field full">
+                            <label class="form-label" for="cancelReason">客户确认取消的原因 *</label>
+                            <textarea class="input" id="cancelReason" name="reason" rows="4" maxlength="500" required placeholder="请填写客户何时、由谁确认取消，以及取消原因"></textarea>
+                        </div>
+                        <label class="checkbox-label full"><input type="checkbox" name="confirmed" required> 我已取得客户取消确认，并了解计划、报工及关联事项不会被自动删除或终止。</label>
+                    </div>
+                </div>
+                <div class="modal-foot">
+                    <button type="button" class="btn" id="cancelBackBtn">返回核查</button>
+                    <button type="submit" class="btn danger" id="submitCancelBtn">确认取消订单</button>
+                </div>
+            </form>`);
+        const form = document.getElementById('cancelOrderForm');
+        document.getElementById('cancelBackBtn').addEventListener('click', () => openReview(orderId));
+        form.addEventListener('submit', async event => {
+            event.preventDefault();
+            clearFormErrors(form);
+            if (!form.elements.confirmed.checked) return;
+            const submit = document.getElementById('submitCancelBtn');
+            submit.disabled = true;
+            submit.textContent = '正在取消…';
+            try {
+                await api(`/api/orders/${orderId}/cancel`, {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        reason: form.elements.reason.value.trim(),
+                        version: review.version
+                    })
+                });
+                closeModal();
+                toast('订单已取消；历史计划、任务和报工均保留', 'success');
+                await loadOrders();
+                await openReview(orderId);
+            } catch (error) {
+                showFormError(form, error);
+                submit.disabled = false;
+                submit.textContent = '确认取消订单';
+            }
+        });
+    }
+
     async function openCreateForm() {
-        if (!await ensureOrderPlanner()) return;
+        if (!await ensureOrderEditor()) return;
         try {
             if (!state.masterLoaded) await loadMasterData();
             const defaultLine = state.lines.some(line => line.code === 'flex') ? 'flex' : state.lines[0]?.code;
@@ -453,12 +733,30 @@
         }
     }
 
-    async function openEditForm(order) {
-        if (!await ensureOrderPlanner()) return;
+    async function openEditForm(order, returnToReview = false) {
+        if (!await ensureOrderEditor()) return;
+        if (!isMutable(order.status)) {
+            toast('已完成或已取消订单不能再修改交期、数量或产线', 'warn');
+            return;
+        }
+        try {
+            if (!state.masterLoaded) await loadMasterData();
+        } catch (error) {
+            toast(error.message, 'warn');
+            return;
+        }
+        const lineOptions = [...state.lines];
+        if (order.lineCode && !lineOptions.some(line => line.code === order.lineCode)) {
+            lineOptions.unshift({
+                code: order.lineCode,
+                name: `${order.lineName || order.lineCode}（当前已停用）`,
+                shortName: `${order.lineName || order.lineCode}（当前已停用）`
+            });
+        }
         openModal(`
             <div class="modal-head">
                 <div>
-                    <div class="modal-title" id="modalTitle">修改交期 / 数量</div>
+                    <div class="modal-title" id="modalTitle">修改订单</div>
                     <div class="modal-subtitle">${esc(order.productionNo)} · ${esc(order.productName)}</div>
                 </div>
                 <button class="btn ghost modal-close" data-action="close-modal" aria-label="关闭"><svg class="icon"><use href="#i-close"/></svg></button>
@@ -468,9 +766,23 @@
                     <div class="form-error-banner" id="formError" hidden></div>
                     <div class="form-grid">
                         ${field('qty', '订单数量 *', 'number', '不能小于任一道工序已报工数量', {required: true, min: 1, step: 1, value: order.qty})}
-                        ${field('dueAt', '交期 *', 'datetime-local', '', {required: true, value: toDateTimeInput(order.dueAt)})}
+                        ${field('dueAt', '客户交期 *', 'datetime-local', '', {required: true, value: toDateTimeInput(order.dueAt)})}
+                        <div class="form-field">
+                            <label class="form-label" for="lineCode">订单产线 *</label>
+                            <select class="select" id="lineCode" name="lineCode" required>
+                                ${order.lineCode ? '' : '<option value="">请选择产线</option>'}
+                                ${lineOptions.map(line => `<option value="${esc(line.code)}" ${line.code === order.lineCode ? 'selected' : ''}>${esc(line.name || line.shortName)} · ${esc(line.code)}</option>`).join('')}
+                            </select>
+                        </div>
+                        <div class="form-field full">
+                            <div class="form-hint">调整产线只更新订单当前归属，用于后续排产和数据范围；不会自动更换工艺路线、重写订单工序快照，也不会覆盖已发布版本。若已指定机台不属于新产线，请随后在工序中同步调整，否则可能无法排产。</div>
+                        </div>
                         <div class="form-field full">
                             <div class="form-hint">当前末道工序已完成 ${order.completedQty} 件。修改数量不会删除历史报工；保存后形成新的订单数据，已发布排产版本不会被覆盖。</div>
+                        </div>
+                        <div class="form-field full">
+                            <label class="form-label" for="changeReason">本次修改原因 *</label>
+                            <textarea class="input" id="changeReason" name="reason" rows="3" maxlength="500" required placeholder="例如：客户书面确认延期、数量调整或产线平衡；原因会写入审计日志"></textarea>
                         </div>
                     </div>
                 </div>
@@ -486,7 +798,9 @@
             const payload = {
                 qty: Number(form.elements.qty.value),
                 dueAt: form.elements.dueAt.value,
-                version: order.version
+                version: order.version,
+                lineCode: form.elements.lineCode.value,
+                reason: form.elements.reason.value.trim()
             };
             const submit = document.getElementById('submitOrderBtn');
             submit.disabled = true;
@@ -497,9 +811,10 @@
                     method: 'PUT', body: JSON.stringify(payload)
                 });
                 closeModal();
-                toast('订单交期和数量已保存', 'success');
+                toast('订单交期、数量和产线已保存；请另行重新试排并发布', 'success');
                 await loadOrders();
-                await openDetail(updated.id);
+                if (returnToReview) await openReview(updated.id);
+                else await openDetail(updated.id);
             } catch (error) {
                 showFormError(form, error);
                 submit.disabled = false;
@@ -614,8 +929,11 @@
     function resetFilters(reload = true) {
         state.keyword = '';
         state.status = '';
+        state.overdue = false;
         state.page = 1;
         el.keywordInput.value = '';
+        const overdueOnly = document.getElementById('overdueOnly');
+        if (overdueOnly) overdueOnly.checked = false;
         el.statusTabs.querySelectorAll('.filter-tab').forEach(tab => {
             tab.classList.toggle('active', tab.dataset.status === '');
         });
@@ -630,10 +948,10 @@
         return Aps.api(url, options);
     }
 
-    async function ensureOrderPlanner() {
+    async function ensureOrderEditor() {
         const user = await Aps.whenUserReady();
-        if (user && ['ADMIN', 'PLANNER'].includes(user.role)) return true;
-        toast('当前账号只有查看和报工权限，不能新增或修改订单', 'warn');
+        if (user && Aps.hasPermission('order:edit')) return true;
+        toast('当前账号没有新增或修改订单的权限', 'warn');
         return false;
     }
 
@@ -713,11 +1031,16 @@
         return STATUS[status] || {label: status || '未知', className: 'gray'};
     }
 
+    function isMutable(status) {
+        return status !== 'COMPLETED' && status !== 'CANCELLED';
+    }
+
     function dueInfo(order) {
         if (order.status === 'COMPLETED') return {label: '订单已完成', overdue: false};
+        if (order.status === 'CANCELLED') return {label: '订单已取消', overdue: false};
         const due = new Date(order.dueAt);
         const now = new Date();
-        if (due < now) return {label: '已过交期，请优先核查', overdue: true};
+        if (due < now) return {label: '客户交期已过，请核查', overdue: true};
         const days = (due - now) / 86400000;
         if (days <= 3) return {label: '3 天内到期', overdue: false};
         return {label: '尚未到交期', overdue: false};

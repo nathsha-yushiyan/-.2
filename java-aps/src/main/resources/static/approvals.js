@@ -61,8 +61,11 @@
             const status = FLOW_STATUS[run.flowStatus] || [run.flowStatus, 'gray'];
             const pending = flow.pendingLineCodes || [];
             const actions = actionButtons(flow);
+            const runNumber = Aps.hasPermission('schedule:view')
+                ? `<a href="/gantt.html?runId=${run.id}"><b>#${run.id}</b></a>`
+                : `<b>#${run.id}</b>`;
             return `<tr>
-                <td><a href="/gantt.html?runId=${run.id}"><b>#${run.id}</b></a>
+                <td>${runNumber}
                     <div class="cell-sub">${Aps.esc(run.status || '')} · ${Aps.fmtDateTime(run.createdAt)}</div></td>
                 <td>${Aps.pill(status[0], status[1])}</td>
                 <td><div>${Aps.fmtDateTime(run.submittedAt)}</div>

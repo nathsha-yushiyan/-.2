@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>设备保养 · 一木乐业机加排产</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23ff6900'/%3E%3Cpath d='M8 22V10l8 7 8-7v12' fill='none' stroke='white' stroke-width='2.5' stroke-linejoin='round'/%3E%3C/svg%3E">
+    <link rel="stylesheet" href="/styles.css">
+    <link rel="stylesheet" href="/batch.css">
+    <link rel="stylesheet" href="/operations.css">
+    <link rel="stylesheet" href="/readability.css">
+</head>
+<body data-page="maintenance">
+<div class="app">
+    <aside class="sidebar">
+        <div class="brand">
+            <div class="brand-mark">AI</div>
+            <div><div class="brand-title">一木乐业机加排产</div><div class="brand-sub">YIMU APS</div></div>
+        </div>
+        <nav class="nav" id="desktopNav" aria-label="主导航"></nav>
+        <div class="side-foot"><div id="userBox"></div><div><span class="status-dot"></span>周期保养计划与完成记录</div></div>
+    </aside>
+    <main class="main">
+        <header class="topbar">
+            <div>
+                <h1 class="page-title">设备保养</h1>
+                <p class="page-sub">按月度周期登记保养计划、下次执行时间和实际完成时间；设备范围仍受产线数据权限约束。</p>
+            </div>
+            <div class="top-actions">
+                <button class="btn" id="refreshBtn" type="button">刷新</button>
+                <button class="btn primary" id="createBtn" type="button" data-permission="maintenance:edit" hidden>新增计划</button>
+            </div>
+        </header>
+        <div class="content">
+            <section class="card batch-toolbar">
+                <form class="ops-filter-grid" id="filterForm" style="width:100%">
+                    <label class="form-field"><span>设备</span><select class="select" id="filterEquipment"><option value="">全部可访问设备</option></select></label>
+                    <label class="form-field"><span>保养项目 / 设备</span><input class="input" id="filterKeyword" placeholder="关键字"></label>
+                    <label class="ops-check-field"><input id="filterInactive" type="checkbox">包含已停用计划</label>
+                    <div class="ops-filter-actions">
+                        <button class="btn" id="resetBtn" type="button">重置</button>
+                        <button class="btn primary" type="submit">查询</button>
+                    </div>
+                </form>
+            </section>
+            <section class="ops-stats" id="maintenanceStats"></section>
+            <section class="card">
+                <div class="card-head"><div><div class="card-title"><span class="bar"></span>保养计划</div>
+                    <div class="card-sub" id="resultSummary">正在读取…</div></div></div>
+                <div class="table-wrap">
+                    <table class="data-table">
+                        <thead><tr><th>设备 / 设备组</th><th>保养项目</th><th>周期 / 执行日</th><th>时长</th><th>下次保养</th><th>最近完成</th><th>到期状态</th><th>启用</th><th>操作</th></tr></thead>
+                        <tbody id="planRows"><tr><td colspan="9" class="empty">正在读取保养计划…</td></tr></tbody>
+                    </table>
+                </div>
+            </section>
+        </div>
+    </main>
+</div>
+<nav class="mobile-nav" aria-label="移动端导航"><div class="mobile-nav-in" id="mobileNavIn"></div></nav>
+<script src="/common.js" defer></script>
+<script src="/maintenance.js" defer></script>
+</body>
+</html>

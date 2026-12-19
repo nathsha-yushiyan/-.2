@@ -97,6 +97,17 @@ class RoleEndpointMatrixIntegrationTest {
     }
 
     @Test
+    void schedulePublishPermissionAloneCanOpenPlanApprovalPage() throws Exception {
+        mockMvc.perform(get("/approvals.html")
+                        .with(user("publish-only").authorities(
+                                new org.springframework.security.core.authority.SimpleGrantedAuthority(
+                                        "PERM_schedule:publish"))))
+                .andExpect(result -> assertThat(result.getResponse().getStatus())
+                        .as("schedule:publish alone may open the plan approval page")
+                        .isEqualTo(HttpStatus.OK.value()));
+    }
+
+    @Test
     @WithAnonymousUser
     void everyMatrixEndpointRejectsAnonymousWith401() throws Exception {
         // 路径层的粗粒度底线：未登录访问任何业务 API 一律 401，

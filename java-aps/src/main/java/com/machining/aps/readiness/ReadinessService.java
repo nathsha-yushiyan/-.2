@@ -54,8 +54,8 @@ public class ReadinessService {
         }
         Thresholds thresholds = thresholds();
         LocalDateTime now = clock.now();
-        List<ReadinessView> all = load(query.keyword(), query.lineCode(), query.status(),
-                user, thresholds, now);
+        List<ReadinessView> all = load(query.keyword(), query.orderId(), query.lineCode(),
+                query.status(), user, thresholds, now);
         Summary summary = summarize(all);
         List<ReadinessView> filtered = all.stream()
                 .filter(view -> matchesRisk(view, query.risk()))
@@ -73,7 +73,7 @@ public class ReadinessService {
     public List<ReadinessView> activeViews() {
         AppUserDetails user = lineAccess.requireUser();
         Thresholds thresholds = thresholds();
-        return load(null, null, ReadinessQuery.ACTIVE, user, thresholds, clock.now());
+        return load(null, null, null, ReadinessQuery.ACTIVE, user, thresholds, clock.now());
     }
 
     public MetaView meta() {
@@ -201,12 +201,12 @@ public class ReadinessService {
         return toView(saved, thresholds(), clock.now());
     }
 
-    private List<ReadinessView> load(String keyword, String lineCode, String status,
+    private List<ReadinessView> load(String keyword, Long orderId, String lineCode, String status,
                                      AppUserDetails user, Thresholds thresholds,
                                      LocalDateTime now) {
         boolean allLines = lineAccess.allLines(user);
         Set<String> scopedLines = lineAccess.lineCodes(user);
-        return mapper.selectOrders(keyword, lineCode, status, allLines, scopedLines).stream()
+        return mapper.selectOrders(keyword, orderId, lineCode, status, allLines, scopedLines).stream()
                 .map(row -> toView(row, thresholds, now))
                 .sorted(Comparator
                         .comparingInt((ReadinessView view) -> severityRank(view.severity()))

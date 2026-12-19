@@ -54,7 +54,7 @@ class L1OrderQueryLearningTest {
         DetailView inside = create(keyword + "-B", DUE_START.plusDays(1));
         DetailView atEnd = create(keyword + "-C", DUE_START.plusDays(2));
 
-        JsonNode page = getOrders(keyword, DUE_START, DUE_START.plusDays(2), 1, 20);
+        JsonNode page = getOrders(keyword, DUE_START, DUE_START.plusDays(2), null, 1, 20);
 
         assertThat(page.get("total").asInt())
                 .as("total 必须和列表使用相同的交期过滤条件，且排除正好落在 dueTo 的订单")
@@ -75,13 +75,24 @@ class L1OrderQueryLearningTest {
         LocalDateTime sameOrderDate = LocalDateTime.of(2026, 12, 10, 9, 30);
         jdbcTemplate.update("UPDATE sales_order SET order_date = ? WHERE id IN (?, ?, ?)",
                 sameOrderDate, first.id(), second.id(), third.id());
+        jdbcTemplate.update("""
+                UPDATE order_operation
+                SET completed_qty = 1, status = 'COMPLETED'
+                WHERE order_id = ? AND seq_no = 3
+                """, third.id());
 
         List<Long> observedIds = new ArrayList<>();
         for (int pageNumber = 1; pageNumber <= 3; pageNumber++) {
-            JsonNode page = getOrders(keyword, null, null, pageNumber, 1);
+            JsonNode page = getOrders(keyword, null, null, null, pageNumber, 1);
             assertThat(page.get("total").asInt()).isEqualTo(3);
             assertThat(page.get("items").size()).isEqualTo(1);
-            observedIds.add(page.get("items").get(0).get("id").asLong());
+            JsonNode item = page.get("items").get(0);
+            observedIds.add(item.get("id").asLong());
+            assertThat(item.get("operationCount").asInt()).isEqualTo(3);
+            assertThat(item.get("completedOperationCount").asInt())
+                    .isEqualTo(pageNumber == 3 ? 1 : 0);
+            assertThat(item.get("completedQty").asInt())
+                    .isEqualTo(pageNumber == 3 ? 1 : 0);
         }
 
         assertThat(observedIds)
@@ -89,14 +100,47 @@ class L1OrderQueryLearningTest {
                 .containsExactly(first.id(), second.id(), third.id());
     }
 
+    @Test
+    void statusFilterAndEmptyPageKeepTotalAndPagedSummariesConsistent() throws Exception {
+        String keyword = "L1-STATUS-" + suffix();
+        LocalDateTime due = DUE_START.plusDays(6);
+        DetailView first = create(keyword + "-A", due);
+        DetailView second = create(keyword + "-B", due.plusHours(1));
+        DetailView third = create(keyword + "-C", due.plusHours(2));
+        jdbcTemplate.update("UPDATE sales_order SET status = 'IN_PROGRESS' WHERE id = ?", second.id());
+        jdbcTemplate.update("""
+                UPDATE order_operation
+                SET completed_qty = 1, status = 'COMPLETED'
+                WHERE order_id = ? AND seq_no IN (1, 3)
+                """, second.id());
+
+        JsonNode open = getOrders(keyword, null, null, "OPEN", 1, 20);
+        assertThat(open.get("total").asInt()).isEqualTo(2);
+        assertThat(ids(open.get("items"))).containsExactly(first.id(), third.id());
+
+        JsonNode inProgress = getOrders(keyword, null, null, "IN_PROGRESS", 1, 20);
+        assertThat(inProgress.get("total").asInt()).isEqualTo(1);
+        assertThat(inProgress.get("items").size()).isEqualTo(1);
+        JsonNode item = inProgress.get("items").get(0);
+        assertThat(item.get("id").asLong()).isEqualTo(second.id());
+        assertThat(item.get("operationCount").asInt()).isEqualTo(3);
+        assertThat(item.get("completedOperationCount").asInt()).isEqualTo(2);
+        assertThat(item.get("completedQty").asInt()).isEqualTo(1);
+
+        JsonNode empty = getOrders(keyword, null, null, "IN_PROGRESS", 2, 1);
+        assertThat(empty.get("total").asInt()).isEqualTo(1);
+        assertThat(empty.get("items").size()).isZero();
+    }
+
     private JsonNode getOrders(String keyword, LocalDateTime dueFrom, LocalDateTime dueTo,
-                               int pageNumber, int size) throws Exception {
+                               String status, int pageNumber, int size) throws Exception {
         var request = get("/api/orders")
                 .param("keyword", keyword)
                 .param("page", String.valueOf(pageNumber))
                 .param("size", String.valueOf(size));
         if (dueFrom != null) request.param("dueFrom", dueFrom.toString());
         if (dueTo != null) request.param("dueTo", dueTo.toString());
+        if (status != null) request.param("status", status);
 
         MvcResult result = mockMvc.perform(request)
                 .andExpect(status().isOk())

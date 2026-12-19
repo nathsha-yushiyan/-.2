@@ -10,6 +10,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.test.context.support.WithUserDetails;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
@@ -45,6 +50,9 @@ class InspectionSlaIntegrationTest {
     private JdbcTemplate jdbcTemplate;
     @Autowired
     private OrderService orderService;
+    @Autowired
+    @Qualifier("appUserDetailsService")
+    private UserDetailsService userDetailsService;
 
     @Test
     void pendingFirstArticleAndIqcRaiseSlaWarningsAndSettingsControlThem() throws Exception {
@@ -161,10 +169,19 @@ class InspectionSlaIntegrationTest {
 
     private DetailView createOrder(int qty) {
         String suffix = UUID.randomUUID().toString().substring(0, 8);
-        return orderService.create(new CreateRequest("IT-SLA-" + suffix,
-                "IT-SLA-PROD-" + suffix, "虚拟 SLA 产品", qty,
-                LocalDateTime.of(2026, 12, 20, 18, 0), null,
-                "small", "housing", true, true));
+        Authentication previous = SecurityContextHolder.getContext().getAuthentication();
+        var admin = userDetailsService.loadUserByUsername("admin");
+        SecurityContextHolder.getContext().setAuthentication(
+                UsernamePasswordAuthenticationToken.authenticated(
+                        admin, null, admin.getAuthorities()));
+        try {
+            return orderService.create(new CreateRequest("IT-SLA-" + suffix,
+                    "IT-SLA-PROD-" + suffix, "虚拟 SLA 产品", qty,
+                    LocalDateTime.of(2026, 12, 20, 18, 0), null,
+                    "small", "housing", true, true));
+        } finally {
+            SecurityContextHolder.getContext().setAuthentication(previous);
+        }
     }
 
     private long firstOperation(long orderId) {

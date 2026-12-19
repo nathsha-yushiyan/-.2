@@ -1,7 +1,7 @@
 spring:
   datasource:
-    url: ${APS_TEST_DB_URL:jdbc:mysql://127.0.0.1:3306/machining_aps_test?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false}
-    username: ${APS_TEST_DB_USERNAME:}
+    url: ${APS_TEST_DB_URL}
+    username: ${APS_TEST_DB_USERNAME}
     password: ${APS_TEST_DB_PASSWORD:}
     hikari:
       maximum-pool-size: 5

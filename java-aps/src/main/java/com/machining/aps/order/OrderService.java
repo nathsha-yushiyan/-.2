@@ -2,11 +2,14 @@ package com.machining.aps.order;
 
 import com.machining.aps.audit.AuditService;
 import com.machining.aps.auth.CurrentUser;
+import com.machining.aps.auth.OrderDataScope;
 import com.machining.aps.batch.BatchMapper;
 import com.machining.aps.common.ApiException;
 import com.machining.aps.common.BusinessClock;
+import com.machining.aps.common.LineAccess;
 import com.machining.aps.common.PageResponse;
 import com.machining.aps.master.MasterMapper;
+import com.machining.aps.master.ProductionLinePolicy;
 import com.machining.aps.master.MasterViews.RouteOperation;
 import com.machining.aps.master.MasterViews.RouteSummary;
 import com.machining.aps.order.OrderDtos.CreateRequest;
@@ -23,7 +26,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 @Service
 public class OrderService {
@@ -36,6 +42,9 @@ public class OrderService {
     private final AuditService auditService;
     private final BatchMapper batchMapper;
     private final SettingsService settingsService;
+    private final ProductionLinePolicy productionLinePolicy;
+    private final OrderDataScope orderDataScope;
+    private final LineAccess lineAccess;
     private final String productionNoPrefix;
 
     public OrderService(
@@ -46,6 +55,9 @@ public class OrderService {
             AuditService auditService,
             BatchMapper batchMapper,
             SettingsService settingsService,
+            ProductionLinePolicy productionLinePolicy,
+            OrderDataScope orderDataScope,
+            LineAccess lineAccess,
             @Value("${app.numbering.production-prefix:APS-DEMO-}") String productionNoPrefix
     ) {
         this.orderMapper = orderMapper;
@@ -55,13 +67,19 @@ public class OrderService {
         this.auditService = auditService;
         this.batchMapper = batchMapper;
         this.settingsService = settingsService;
+        this.productionLinePolicy = productionLinePolicy;
+        this.orderDataScope = orderDataScope;
+        this.lineAccess = lineAccess;
         this.productionNoPrefix = productionNoPrefix;
     }
 
     @Transactional(readOnly = true)
     public PageResponse<SummaryRow> page(OrderQuery query) {
-        List<SummaryRow> items = orderMapper.selectPage(query, query.offset(), query.size());
-        long total = orderMapper.count(query);
+        var user = lineAccess.requireUser();
+        OrderDataScope.LineFilter scope = orderDataScope.orderLineFilter(user);
+        List<SummaryRow> items = orderMapper.selectPage(
+                query, scope, query.offset(), query.size());
+        long total = orderMapper.count(query, scope);
         return PageResponse.of(items, total, query.page(), query.size());
     }
 
@@ -71,6 +89,7 @@ public class OrderService {
         if (summary == null) {
             throw ApiException.notFound("订单不存在");
         }
+        productionLinePolicy.requireAccessibleLine(summary.lineCode());
         SalesOrder header = orderMapper.selectById(id);
         List<OperationView> operations = orderMapper.selectOperationViews(id);
         return new DetailView(summary.id(), summary.customerOrderNo(), summary.productionNo(),
@@ -88,6 +107,7 @@ public class OrderService {
         if (route == null) {
             throw ApiException.badRequest("工艺路线不存在或已停用");
         }
+        productionLinePolicy.requireAccessibleLine(route.lineCode());
         List<RouteOperation> routeOperations = masterMapper.findRouteOperations(routeCode);
         if (routeOperations.isEmpty()) {
             throw ApiException.badRequest("该工艺路线还没有工序，不能下单");
@@ -143,6 +163,19 @@ public class OrderService {
         if (existing == null) {
             throw ApiException.notFound("订单不存在");
         }
+        productionLinePolicy.requireAccessibleLine(existing.lineCode());
+        assertMutable(existing);
+        if (request.reason() == null || request.reason().isBlank()) {
+            throw ApiException.badRequest("请填写本次修改原因");
+        }
+        String targetLine = existing.lineCode();
+        if (request.lineCode() != null) {
+            targetLine = request.lineCode().trim();
+            if (targetLine.isEmpty()) {
+                throw ApiException.badRequest("请选择产线");
+            }
+        }
+        productionLinePolicy.validateTargetChange(existing.lineCode(), targetLine);
         int reportedQty = orderMapper.maxCompletedQty(id);
         if (request.qty() < reportedQty) {
             throw ApiException.conflict("QTY_BEFORE_REPORTED",
@@ -152,11 +185,15 @@ public class OrderService {
             throw ApiException.conflict("MULTIPLE_LOTS_QTY_UPDATE",
                     "订单已拆分多个批次，请逐批调整数量，不能直接修改订单总数量");
         }
-        int changed = orderMapper.updateDelivery(id, request.qty(), request.dueAt(), request.version());
+        int changed = orderMapper.updateDelivery(id, request.qty(), request.dueAt(),
+                request.version(), targetLine);
         if (changed == 0) {
             SalesOrder current = orderMapper.selectById(id);
             if (current == null) {
                 throw ApiException.notFound("订单不存在");
+            }
+            if ("COMPLETED".equals(current.status()) || "CANCELLED".equals(current.status())) {
+                throw closedConflict();
             }
             throw ApiException.conflict("VERSION_CONFLICT",
                     "订单已被其他人修改，请刷新后再提交");
@@ -167,8 +204,79 @@ public class OrderService {
             batchMapper.setOrderLotOperationQty(id, request.qty());
         }
         auditService.record("ORDER_UPDATED", "SALES_ORDER", id,
-                java.util.Map.of("qty", request.qty(), "dueAt", request.dueAt().toString()));
+                deliveryAudit(existing, request, targetLine));
         return detail(id);
+    }
+
+    /**
+     * 人工取消订单：只关闭后续报工和排产资格，不删除历史任务、报工、交付或审计。
+     * 已完成末道报工的订单应走完成/交付收尾，不能用取消抹掉生产事实。
+     */
+    @Transactional
+    public DetailView cancel(long id, OrderDtos.CancelRequest request) {
+        SalesOrder existing = orderMapper.selectById(id);
+        if (existing == null) {
+            throw ApiException.notFound("订单不存在");
+        }
+        productionLinePolicy.requireAccessibleLine(existing.lineCode());
+        assertMutable(existing);
+        SummaryRow summary = orderMapper.selectSummaryById(id);
+        if (summary != null && existing.qty() > 0
+                && summary.completedQty() >= existing.qty()) {
+            throw ApiException.conflict("FINAL_OPERATION_REPORTED",
+                    "末道工序完成数已达到订单数量，请先完成报工、检验和交付收尾，不能取消订单");
+        }
+        String reason = request.reason().trim();
+        if (reason.isEmpty()) {
+            throw ApiException.badRequest("请填写客户确认取消的原因");
+        }
+        int changed = orderMapper.cancel(id, request.version());
+        if (changed == 0) {
+            SalesOrder current = orderMapper.selectById(id);
+            if (current == null) {
+                throw ApiException.notFound("订单不存在");
+            }
+            if ("COMPLETED".equals(current.status()) || "CANCELLED".equals(current.status())) {
+                throw closedConflict();
+            }
+            throw ApiException.conflict("VERSION_CONFLICT",
+                    "订单已被其他人修改，请刷新后再提交");
+        }
+        Map<String, Object> detail = new HashMap<>();
+        detail.put("previousStatus", existing.status());
+        detail.put("status", "CANCELLED");
+        detail.put("reason", reason);
+        detail.put("previousDueAt", existing.dueAt());
+        detail.put("publishedScheduleDeleted", false);
+        detail.put("tasksDeleted", 0);
+        auditService.record("ORDER_CANCELLED", "SALES_ORDER", id, detail);
+        return detail(id);
+    }
+
+    private Map<String, Object> deliveryAudit(SalesOrder existing, UpdateRequest request,
+                                              String targetLine) {
+        Map<String, Object> detail = new HashMap<>();
+        detail.put("qty", request.qty());
+        detail.put("previousDueAt", existing.dueAt());
+        detail.put("dueAt", request.dueAt());
+        detail.put("previousInternalDueAt", existing.internalDueAt());
+        detail.put("previousLineCode", existing.lineCode());
+        detail.put("lineCode", targetLine);
+        detail.put("routeCode", existing.routeCode());
+        detail.put("routeAndOperationSnapshotChanged", false);
+        detail.put("publishedScheduleChanged", false);
+        detail.put("reason", request.reason().trim());
+        return detail;
+    }
+
+    private void assertMutable(SalesOrder order) {
+        if (Set.of("COMPLETED", "CANCELLED").contains(order.status())) {
+            throw closedConflict();
+        }
+    }
+
+    private ApiException closedConflict() {
+        return ApiException.conflict("ORDER_CLOSED", "已完成或已取消订单不能再修改交期、数量或产线");
     }
 
     /**
@@ -177,10 +285,12 @@ public class OrderService {
      */
     @Transactional
     public DetailView updateDesignatedEquipment(long orderId, int seqNo, String rawEquipmentCode) {
+        var user = lineAccess.requireUser();
         SalesOrder existing = orderMapper.selectById(orderId);
         if (existing == null) {
             throw ApiException.notFound("订单不存在");
         }
+        productionLinePolicy.requireAccessibleLine(existing.lineCode());
         OrderPersistence.OrderOperation operation = orderMapper.selectOperations(orderId).stream()
                 .filter(op -> op.seqNo() == seqNo)
                 .findFirst()
@@ -198,6 +308,7 @@ public class OrderService {
             if (!equipment.active()) {
                 throw ApiException.badRequest("指定机台已停用：" + equipmentCode);
             }
+            lineAccess.assertEquipmentAccessible(user, equipmentCode);
         }
         int changed = orderMapper.updateOperationDesignatedEquipment(orderId, seqNo, equipmentCode);
         if (changed != 1) {

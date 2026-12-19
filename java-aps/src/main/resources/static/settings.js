@@ -8,30 +8,30 @@
         quality: ['质量门与附件', '首件检验和质量资料保留'],
         delivery: ['交付口径', '客户承诺交期与内部完工截止之间的缓冲'],
         board: ['车间看板', '电子看板刷新频率'],
-        performance: ['规模与性能', '大订单量试排的处理阈值']
+        performance: ['规模与性能', '预留参数；当前尚未实现后台异步试排']
     };
 
-    // 只列主线程已经从代码核实的接入点；其余明确显示待接入，避免“有开关就已生效”的误解。
+    // 只描述当前代码的实际接入范围，避免“有开关就已生效”的误解。
     const INTEGRATION = {
-        'scheduler.priority_policy': '已接入排产排序；URGENT_APPROVED 仍需真实急单审批联动。',
-        'scheduler.allow_split': '配置已读取；同工序多机数量拆分尚未完成时，不产生拆分效果。',
-        'scheduler.freeze_days': '配置已读取；完整冻结锚点仍在完善，0 不代表取消已开工/锁定保护。',
-        'scheduler.min_change_preference': '配置已读取；保留上一版设备和时间的评分仍在完善。',
+        'scheduler.priority_policy': '已接入订单排序，默认 DUE_DATE 交期优先。CUSTOMER_LEVEL 按客户等级，URGENT_APPROVED 按 urgent_level；审批通过的急单会回写该字段，但直接维护的紧急等级也会参与，并非独立的“仅审批单”资格过滤。',
+        'scheduler.allow_split': '已接入同生产批次、同工序的多机数量拆分；仅在剩余数量、交期、指定设备、未开工/未锁定等条件满足且单机预计无法按期完成时尝试，不是不同订单分别使用不同设备。',
+        'scheduler.freeze_days': '已接入上一版任务的冻结时间窗。已开工、LOT/ORDER 锁定及窗口内任务作为锚点保留设备、人员和开始时间；0 只关闭时间窗，不取消已开工和锁定保护。资源或资格冲突会阻止重排。',
+        'scheduler.min_change_preference': '已接入非冻结任务的原设备/人员/开始时间偏好；当前只对只有一段上一版任务的工序尝试保留，多段拆分任务不套用该偏好。',
         'scheduler.preparation_days': '已进入准备期限计算；齐套预警以预警中心实际结果为准。',
         'scheduler.changeover_enabled': '已接入试排；启用后同设备相邻任务准备族不同且 changeover_rule 有配置时按规则加时，默认关闭。',
         'quality.retention_years': '已用于质量附件最短保留期限。',
         'delivery.default_buffer_minutes': '已用于新订单默认交付缓冲；历史订单不自动追溯改写。',
-        'approval.enabled': '审批状态机尚未完成前，请勿据此认为计划已经受控。',
-        'approval.sign_required': '审批签收流程完成后生效。',
-        'approval.allow_self': '审批状态机完成后用于禁止/允许提交人自审。',
-        'approval.admin_fallback': '审批状态机完成后用于无专用岗位时的代办。',
+        'approval.enabled': '已接通提交、审批/驳回、按产线签收和发布状态机；关闭时保留原有直接发布流程。启用前仍须确认实际审批人和职权。',
+        'approval.sign_required': '审批通过后是否还需按产线主管签收；仅在 approval.enabled=true 且流程进入待签收状态时生效。',
+        'approval.allow_self': '关闭时提交人不能批准自己的计划；开启也不会绕过审批权限、岗位包和个人 DENY。',
+        'approval.admin_fallback': '仅在当前版本全部产线（签收为指定产线）不存在数据范围匹配的有效专用权限持有人时，才允许具有 schedule:publish 的账号按此开关代办；禁止自审时排除提交人，个人 DENY 优先。',
         'quality.first_article_gate': '由质量首件门读取；仅对工艺上标记需要首件检验的工序生效。',
         'quality.first_article_sla_minutes': '首件检验单创建后应在该分钟数内判定；PENDING 超时会在预警中心生成质量预警，0 表示不限制。',
         'quality.first_article_sla_block': '默认关闭（只预警）。开启后，超过 SLA 才判定 PASS 的首件无效，必须重新首件并在 SLA 内判合格才能批量报工。',
         'quality.iqc_sla_minutes': '来料检验应在该分钟数内判定（默认 480 即当天 8 小时）；PENDING 超时生成漏检/待检预警，0 表示不限制。',
         'quality.outsourcing_return_gate': '由外协回厂复检门读取；开启后外协单验收前必须存在 PASS 的回厂复检（或条件合格+让步接收）。',
         'board.refresh_seconds': '看板页面按该秒数自动刷新（最低 5 秒）。',
-        'performance.async_order_threshold': '后台试排任务尚未完成前，该阈值不代表已启用异步计算。',
+        'performance.async_order_threshold': '尚未接入：当前试排仍同步执行，没有后台任务、进度轮询或按该阈值自动分流；修改数值不会启用异步计算。',
         'scheduler.warning_days': '用于交期风险提示；以订单和预警页面的实际边界为准。',
         'scheduler.urgent_days': '用于临期/特急提示；不自动等同于已批准的急单。'
     };
@@ -100,16 +100,17 @@
         } else if (setting.valueType === 'STRING' && key === 'scheduler.priority_policy') {
             const policies = [
                 ['DUE_DATE', '交期优先（默认）'],
-                ['CUSTOMER_LEVEL', '客户等级优先（需现场确认等级规则）'],
-                ['URGENT_APPROVED', '仅经批准的急单优先'],
-                ['COMBINED', '交期、客户等级与批准急单组合']
+                ['CUSTOMER_LEVEL', '客户等级优先（非默认，等级规则待现场确认）'],
+                ['URGENT_APPROVED', '紧急等级优先（审批回写或手工维护的 urgent_level）'],
+                ['COMBINED', '急单类型 + 客户等级组合（非默认）']
             ];
             control = `<select class="input setting-input" data-setting-key="${Aps.esc(key)}">
                 ${policies.map(([value, label]) => `<option value="${value}"${value === setting.value ? ' selected' : ''}>${Aps.esc(label)}</option>`).join('')}
             </select>`;
         } else if (setting.valueType === 'NUMBER') {
-            control = `<input class="input setting-input" type="number" step="1" min="0" max="${key === 'quality.retention_years' ? 20 : key === 'performance.async_order_threshold' ? 1000000 : 3650}"
-                data-setting-key="${Aps.esc(key)}" value="${Aps.esc(setting.value)}">`;
+            const pendingAsync = key === 'performance.async_order_threshold';
+            control = `<input class="input setting-input" type="number" step="1" min="0" max="${key === 'quality.retention_years' ? 20 : pendingAsync ? 1000000 : 3650}"
+                data-setting-key="${Aps.esc(key)}" value="${Aps.esc(setting.value)}"${pendingAsync ? ' disabled title="后台试排尚未接入，该数值暂不生效"' : ''}>`;
         } else {
             control = `<input class="input setting-input" type="text" maxlength="1024" data-setting-key="${Aps.esc(key)}" value="${Aps.esc(setting.value)}">`;
         }
@@ -124,18 +125,18 @@
 
     function settingName(key, description) {
         const names = {
-            'scheduler.priority_policy': '排产优先策略',
+            'scheduler.priority_policy': '排产优先策略（默认交期优先）',
             'scheduler.warning_days': '交期预警天数',
             'scheduler.urgent_days': '临期/特急变色天数',
             'scheduler.preparation_days': '齐套准备期限',
-            'scheduler.allow_split': '允许同工序多机拆分',
-            'scheduler.freeze_days': '冻结天数',
-            'scheduler.min_change_preference': '最小改动偏好',
+            'scheduler.allow_split': '允许同批次同工序多机拆分',
+            'scheduler.freeze_days': '冻结时间窗天数（0 不取消锁定保护）',
+            'scheduler.min_change_preference': '最小改动偏好（单段上一版任务）',
             'scheduler.changeover_enabled': '启用换型/准备族切换加时',
             'approval.enabled': '启用计划审批与签收',
             'approval.sign_required': '审批后需要主管签收',
-            'approval.allow_self': '允许提交人自审',
-            'approval.admin_fallback': '允许管理员/计划员代办审批',
+            'approval.allow_self': '允许提交人自审（仍受权限和 DENY 限制）',
+            'approval.admin_fallback': '当前产线范围无专用审批/签收人时允许发布权账号代办',
             'quality.first_article_gate': '首件未通过禁止批量报工',
             'quality.first_article_sla_minutes': '首件检验 SLA 目标分钟数（0 不限制）',
             'quality.first_article_sla_block': '首件 SLA 超时硬阻断（关闭则只预警）',
@@ -144,7 +145,7 @@
             'quality.retention_years': '质量附件最短保留年限',
             'delivery.default_buffer_minutes': '新订单默认交付缓冲（分钟）',
             'board.refresh_seconds': '看板自动刷新秒数',
-            'performance.async_order_threshold': '大订单量后台试排阈值'
+            'performance.async_order_threshold': '大订单量后台试排阈值（未接入）'
         };
         return names[key] || key;
     }

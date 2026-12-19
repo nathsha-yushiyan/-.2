@@ -166,7 +166,7 @@ excluded = count_excluded_operations(schedule)
 
 ## Java/MySQL 实现（`java-aps/`）
 
-`java-aps/` 是独立的机加排产正式 MVP，采用 Java 21、Spring Boot、MyBatis、MySQL 和原生 JavaScript，支持 PC/手机浏览器、工序级报工、排产版本比较、发布基线、异常处理、账号权限和审计。
+`java-aps/` 是独立的机加排产正式 MVP，采用 Java 21、Spring Boot、MyBatis、MySQL 和原生 JavaScript，比赛功能与验收以 PC 浏览器为主，包含工序级报工、多批次与拆分、排产校验和版本比较、发布基线、异常处理、岗位权限、Excel 导入和审计。
 
 ```bat
 cd java-aps

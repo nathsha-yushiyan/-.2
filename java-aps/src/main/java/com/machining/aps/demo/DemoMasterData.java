@@ -15,11 +15,11 @@ import java.util.Set;
 public final class DemoMasterData {
     public static final List<LineTemplate> LINES = List.of(
             new LineTemplate("flex", "精密结构件柔性机加线", "柔性机加线",
-                    "三轴 / 四轴 / 五轴加工，承担支座、壳体、板类和法兰等产品族。", "#2563eb"),
+                    "三轴 / 四轴 / 五轴加工，承担支座、壳体、板类和法兰等产品族。", "#2563eb", true),
             new LineTemplate("long", "长桁与龙门加工线", "长桁龙门线",
-                    "长桁、龙门及四轴精加工，承担长梁、面板和底座等产品族。", "#7c3aed"),
+                    "长桁、龙门及四轴精加工，承担长梁、面板和底座等产品族。", "#7c3aed", true),
             new LineTemplate("turn", "车铣复合加工线", "车铣复合线",
-                    "车铣复合与三轴钻孔，承担接头、轴套等回转类产品。", "#0d9488")
+                    "车铣复合与三轴钻孔，承担接头、轴套等回转类产品。", "#0d9488", true)
     );
 
     private static final Map<String, List<String>> LINE_MEMBERSHIP = Map.of(

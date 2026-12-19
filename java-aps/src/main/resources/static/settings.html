@@ -6,6 +6,7 @@
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23ff6900'/%3E%3Cpath d='M8 22V10l8 7 8-7v12' fill='none' stroke='white' stroke-width='2.5' stroke-linejoin='round'/%3E%3C/svg%3E">
     <link rel="stylesheet" href="/styles.css">
     <link rel="stylesheet" href="/admin.css">
+<link rel="stylesheet" href="/readability.css">
 </head>
 <body data-page="settings">
 <div class="app">
@@ -20,7 +21,7 @@
             <div class="top-actions"><button class="btn" id="reloadBtn" type="button">放弃修改并刷新</button><button class="btn primary" id="saveBtn" type="button">保存设置</button></div>
         </header>
         <div class="content">
-            <div class="settings-notice"><strong>默认业务口径</strong><span>交期优先；不启用 A 类客户优先；允许同工序在产能不足时拆分；审批默认关闭。标记“流程接入中”的设置暂不产生对应业务约束，不能视为已生效。</span></div>
+            <div class="settings-notice"><strong>默认业务口径</strong><span>交期优先；不默认启用客户等级优先；同批次同工序仅在满足条件且预计无法按期完成时拆分；审批默认关闭。标注“未接入”的参数不会生效，非默认策略和现场职权仍需确认。</span></div>
             <div id="settingGroups" class="settings-groups"><div class="empty-state">正在读取设置…</div></div>
         </div>
     </main>

@@ -145,11 +145,24 @@ public interface BoardMapper {
               <if test="lineCode != null and lineCode != ''">
                   AND (a.line_code = #{lineCode} OR a.line_code IS NULL)
               </if>
+              <if test="!allLines">
+                  <choose>
+                      <when test="lineCodes != null and lineCodes.size() > 0">
+                          AND a.line_code IN
+                          <foreach collection="lineCodes" item="code" open="(" separator="," close=")">
+                              #{code}
+                          </foreach>
+                      </when>
+                      <otherwise>AND 1 = 0</otherwise>
+                  </choose>
+              </if>
             ORDER BY a.line_code, a.id
             </script>
             """)
     List<SignatureView> selectSignatures(@Param("runId") long runId,
-                                         @Param("lineCode") String lineCode);
+                                         @Param("lineCode") String lineCode,
+                                         @Param("allLines") boolean allLines,
+                                         @Param("lineCodes") Set<String> lineCodes);
 
     record TaskRow(
             long id,

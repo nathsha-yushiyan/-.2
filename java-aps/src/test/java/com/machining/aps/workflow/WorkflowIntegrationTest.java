@@ -1,5 +1,6 @@
 package com.machining.aps.workflow;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.machining.aps.order.OrderDtos.CreateRequest;
 import com.machining.aps.order.OrderDtos.DetailView;
@@ -21,6 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -281,6 +283,157 @@ class WorkflowIntegrationTest {
     }
 
     @Test
+    void lineScopedUrgentImpactIsMarkedAndContainsOnlyVisibleOrderImpacts() throws Exception {
+        OrderFixture fixture = createOrder();
+        String lineCode = jdbcTemplate.queryForObject(
+                "SELECT line_code FROM sales_order WHERE id = ?", String.class, fixture.orderId());
+        long plannerId = userId("planner");
+        jdbcTemplate.update("UPDATE app_user SET data_scope = 'LINE' WHERE id = ?", plannerId);
+        jdbcTemplate.update("DELETE FROM user_line_scope WHERE user_id = ?", plannerId);
+        jdbcTemplate.update("INSERT INTO user_line_scope(user_id, line_code) VALUES (?, ?)",
+                plannerId, lineCode);
+        sqlSessionTemplate.clearCache();
+
+        String response = mockMvc.perform(post("/api/workflow/requests/urgent-impact")
+                        .with(user(principal("planner")))
+                        .contentType(APPLICATION_JSON)
+                        .content(json(Map.of("orderId", fixture.orderId(), "urgentLevel", 8))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.comparison.scopeFiltered").value(true))
+                .andReturn().getResponse().getContentAsString();
+        JsonNode impacts = objectMapper.readTree(response).path("comparison").path("impacts");
+        for (JsonNode impact : impacts) {
+            String impactLine = jdbcTemplate.queryForObject(
+                    "SELECT line_code FROM sales_order WHERE id = ?", String.class,
+                    impact.path("orderId").asLong());
+            assertThat(impactLine).isEqualTo(lineCode);
+        }
+    }
+
+    @Test
+    void workflowAlertUsesCurrentOrderLineAfterOrderMoves() throws Exception {
+        OrderFixture fixture = createOrder();
+        String originalLine = jdbcTemplate.queryForObject(
+                "SELECT line_code FROM sales_order WHERE id = ?", String.class, fixture.orderId());
+        String targetLine = jdbcTemplate.queryForObject("""
+                SELECT code FROM production_line
+                WHERE active = 1 AND code <> ? ORDER BY code LIMIT 1
+                """, String.class, originalLine);
+        long requestId = createRequest(orderRequest("URGENT", fixture.orderId()));
+        String requestNo = jdbcTemplate.queryForObject(
+                "SELECT request_no FROM workflow_request WHERE id = ?", String.class, requestId);
+        jdbcTemplate.update("UPDATE sales_order SET line_code = ? WHERE id = ?",
+                targetLine, fixture.orderId());
+
+        long plannerId = userId("planner");
+        jdbcTemplate.update("UPDATE app_user SET data_scope = 'LINE' WHERE id = ?", plannerId);
+        jdbcTemplate.update("DELETE FROM user_line_scope WHERE user_id = ?", plannerId);
+        jdbcTemplate.update("INSERT INTO user_line_scope(user_id, line_code) VALUES (?, ?)",
+                plannerId, originalLine);
+        sqlSessionTemplate.clearCache();
+
+        mockMvc.perform(get("/api/alerts")
+                        .with(user(principal("planner")))
+                        .param("category", "workflow")
+                        .param("keyword", requestNo))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(0));
+
+        jdbcTemplate.update("UPDATE user_line_scope SET line_code = ? WHERE user_id = ?",
+                targetLine, plannerId);
+        sqlSessionTemplate.clearCache();
+        mockMvc.perform(get("/api/alerts")
+                        .with(user(principal("planner")))
+                        .param("category", "workflow")
+                        .param("keyword", requestNo))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].alertKey").value("WF:" + requestId))
+                .andExpect(jsonPath("$.items[0].lineCode").value(targetLine));
+    }
+
+    @Test
+    void workflowAlertRequiresRequestPermissionEvenWhenLineIsVisible() throws Exception {
+        OrderFixture fixture = createOrder();
+        String lineCode = jdbcTemplate.queryForObject(
+                "SELECT line_code FROM sales_order WHERE id = ?", String.class, fixture.orderId());
+        long requestId = createRequest(orderRequest("URGENT", fixture.orderId()));
+        String requestNo = jdbcTemplate.queryForObject(
+                "SELECT request_no FROM workflow_request WHERE id = ?", String.class, requestId);
+
+        mockMvc.perform(get("/api/alerts")
+                        .with(user(principal("planner")))
+                        .param("category", "workflow")
+                        .param("keyword", requestNo))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1));
+
+        long teamleaderId = userId("teamleader");
+        jdbcTemplate.update("UPDATE app_user SET data_scope = 'LINE' WHERE id = ?", teamleaderId);
+        jdbcTemplate.update("DELETE FROM user_line_scope WHERE user_id = ?", teamleaderId);
+        jdbcTemplate.update("INSERT INTO user_line_scope(user_id, line_code) VALUES (?, ?)",
+                teamleaderId, lineCode);
+        sqlSessionTemplate.clearCache();
+
+        mockMvc.perform(get("/api/alerts")
+                        .with(user(principal("teamleader")))
+                        .param("category", "workflow")
+                        .param("keyword", requestNo))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(0));
+
+        jdbcTemplate.update("""
+                        INSERT INTO user_permission_override (user_id, permission_code, effect)
+                        VALUES (?, 'urgent:decide', 'ALLOW')
+                        ON DUPLICATE KEY UPDATE effect = 'ALLOW'
+                        """, teamleaderId);
+        sqlSessionTemplate.clearCache();
+
+        mockMvc.perform(get("/api/alerts")
+                        .with(user(principal("teamleader")))
+                        .param("category", "workflow")
+                        .param("keyword", requestNo))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].alertKey").value("WF:" + requestId));
+    }
+
+    @Test
+    void requestListContinuesPastNewerForeignLineRowsUntilVisibleLimit() throws Exception {
+        List<String> lines = jdbcTemplate.queryForList("""
+                SELECT code FROM production_line WHERE active = 1 ORDER BY code LIMIT 2
+                """, String.class);
+        assertThat(lines).hasSizeGreaterThanOrEqualTo(2);
+        OrderFixture visibleOrder = createOrder();
+        OrderFixture foreignOrder = createOrder();
+        jdbcTemplate.update("UPDATE sales_order SET line_code = ? WHERE id = ?",
+                lines.get(0), visibleOrder.orderId());
+        jdbcTemplate.update("UPDATE sales_order SET line_code = ? WHERE id = ?",
+                lines.get(1), foreignOrder.orderId());
+
+        long visibleRequestId = createRequestAsAdmin(orderRequest("URGENT", visibleOrder.orderId()));
+        long foreignRequestId = createRequestAsAdmin(orderRequest("URGENT", foreignOrder.orderId()));
+
+        long plannerId = userId("planner");
+        jdbcTemplate.update("UPDATE app_user SET data_scope = 'LINE' WHERE id = ?", plannerId);
+        jdbcTemplate.update("DELETE FROM user_line_scope WHERE user_id = ?", plannerId);
+        jdbcTemplate.update("INSERT INTO user_line_scope(user_id, line_code) VALUES (?, ?)",
+                plannerId, lines.get(0));
+        sqlSessionTemplate.clearCache();
+
+        mockMvc.perform(get("/api/workflow/requests")
+                        .with(user(principal("planner")))
+                        .param("status", "PENDING")
+                        .param("requestType", "URGENT")
+                        .param("limit", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(visibleRequestId))
+                .andExpect(jsonPath("$[0].id").value(
+                        org.hamcrest.Matchers.not(foreignRequestId)));
+    }
+
+    @Test
     void lineScopedPlannerCannotSubmitChangeForForeignLine() throws Exception {
         OrderFixture fixture = createOrder();
         long plannerId = userId("planner");
@@ -328,6 +481,21 @@ class WorkflowIntegrationTest {
                 .andExpect(jsonPath("$.equipment.length()").value(0))
                 .andExpect(jsonPath("$.people.length()").value(0))
                 .andExpect(jsonPath("$.groups.length()").value(0));
+
+        String orderLine = jdbcTemplate.queryForObject(
+                "SELECT line_code FROM sales_order WHERE id = ?", String.class, fixture.orderId());
+        jdbcTemplate.update("UPDATE app_user SET data_scope = 'SELF' WHERE id = ?", plannerId);
+        jdbcTemplate.update("INSERT INTO user_line_scope(user_id, line_code) VALUES (?, ?)",
+                plannerId, orderLine);
+        sqlSessionTemplate.clearCache();
+
+        // Residual line grants must not make SELF an order-wide scope.
+        mockMvc.perform(get("/api/workflow/requests/options")
+                        .with(user(principal("planner")))
+                        .param("requestType", "URGENT")
+                        .param("keyword", productionNo))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.orders.length()").value(0));
     }
 
     @Test
@@ -381,6 +549,90 @@ class WorkflowIntegrationTest {
     }
 
     @Test
+    void selfPersonCanViewAndDecideOwnOvertimeEvenWithoutLineGrant() throws Exception {
+        long plannerId = userId("planner");
+        jdbcTemplate.update("""
+                INSERT INTO user_permission_override (user_id, permission_code, effect)
+                VALUES (?, 'overtime:approve', 'ALLOW')
+                ON DUPLICATE KEY UPDATE effect = 'ALLOW'
+                """, plannerId);
+        jdbcTemplate.update(
+                "UPDATE app_user SET data_scope = 'SELF', person_code = 'P06' WHERE id = ?",
+                plannerId);
+        jdbcTemplate.update("DELETE FROM user_line_scope WHERE user_id = ?", plannerId);
+        sqlSessionTemplate.clearCache();
+
+        long requestId = createRequestAsAdmin(personOvertimeBody("P06"));
+        mockMvc.perform(get("/api/workflow/requests/{id}", requestId)
+                        .with(user(principal("planner"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(requestId));
+        mockMvc.perform(post("/api/workflow/requests/{id}/approve", requestId)
+                        .with(user(principal("planner")))
+                        .contentType(APPLICATION_JSON)
+                        .content(json(Map.of("comment", "虚拟本人加班审批"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("APPROVED"));
+    }
+
+    @Test
+    void personOvertimeUsesQualificationLinesAndLineScopeDoesNotImplySelf() throws Exception {
+        jdbcTemplate.update("INSERT INTO person(code, name, skill_level, active) "
+                + "VALUES ('ITWP9', 'IT加班范围人员', '初级', 1)");
+        long plannerId = userId("planner");
+        for (String permission : new String[]{"overtime:approve", "exception:edit"}) {
+            jdbcTemplate.update("""
+                    INSERT INTO user_permission_override (user_id, permission_code, effect)
+                    VALUES (?, ?, 'ALLOW')
+                    ON DUPLICATE KEY UPDATE effect = 'ALLOW'
+                    """, plannerId, permission);
+        }
+        jdbcTemplate.update(
+                "UPDATE app_user SET data_scope = 'LINE', person_code = 'ITWP9' WHERE id = ?",
+                plannerId);
+        jdbcTemplate.update("DELETE FROM user_line_scope WHERE user_id = ?", plannerId);
+        jdbcTemplate.update("INSERT INTO user_line_scope(user_id, line_code) "
+                + "VALUES (?, 'flex')", plannerId);
+        sqlSessionTemplate.clearCache();
+
+        long requestId = createRequestAsAdmin(personOvertimeBody("ITWP9"));
+        mockMvc.perform(get("/api/workflow/requests/{id}", requestId)
+                        .with(user(principal("planner"))))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("WORKFLOW_VIEW_DENIED"));
+        mockMvc.perform(post("/api/workflow/requests/{id}/approve", requestId)
+                        .with(user(principal("planner")))
+                        .contentType(APPLICATION_JSON).content("{}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("WORKFLOW_RESOURCE_SCOPE_DENIED"));
+
+        String equipmentCode = jdbcTemplate.queryForObject("""
+                SELECT el.equipment_code FROM equipment_line el
+                JOIN equipment e ON e.code = el.equipment_code AND e.active = 1
+                WHERE el.line_code = 'flex' ORDER BY el.equipment_code LIMIT 1
+                """, String.class);
+        jdbcTemplate.update("INSERT INTO person_equipment_qualification(person_code, equipment_code) "
+                + "VALUES ('ITWP9', ?)", equipmentCode);
+        sqlSessionTemplate.clearCache();
+
+        mockMvc.perform(get("/api/workflow/requests/{id}", requestId)
+                        .with(user(principal("planner"))))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/workflow/requests/options")
+                        .with(user(principal("planner")))
+                        .param("requestType", "OVERTIME"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.people[?(@.code == 'ITWP9')].lineCode")
+                        .value(org.hamcrest.Matchers.contains("flex")));
+        mockMvc.perform(post("/api/workflow/requests/{id}/approve", requestId)
+                        .with(user(principal("planner")))
+                        .contentType(APPLICATION_JSON)
+                        .content(json(Map.of("comment", "虚拟资格产线加班审批"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("APPROVED"));
+    }
+
+    @Test
     void idempotencyKeyReplaysSameRequestButRejectsDifferentContent() throws Exception {
         OrderFixture fixture = createOrder();
         Map<String, Object> body = orderRequest("URGENT", fixture.orderId());
@@ -409,6 +661,13 @@ class WorkflowIntegrationTest {
         return body;
     }
 
+    private Map<String, Object> personOvertimeBody(String personCode) {
+        Map<String, Object> body = overtimeBody();
+        body.put("resourceType", "PERSON");
+        body.put("resourceCode", personCode);
+        return body;
+    }
+
     private Map<String, Object> orderRequest(String type, long orderId) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("requestType", type);
@@ -421,8 +680,20 @@ class WorkflowIntegrationTest {
     }
 
     private long createRequest(Map<String, Object> body) throws Exception {
-        String response = mockMvc.perform(post("/api/workflow/requests")
-                        .contentType(APPLICATION_JSON).content(json(body)))
+        return createRequestAs(null, body);
+    }
+
+    private long createRequestAsAdmin(Map<String, Object> body) throws Exception {
+        return createRequestAs(principal("admin"), body);
+    }
+
+    private long createRequestAs(UserDetails principal, Map<String, Object> body) throws Exception {
+        var request = post("/api/workflow/requests")
+                .contentType(APPLICATION_JSON).content(json(body));
+        if (principal != null) {
+            request.with(user(principal));
+        }
+        String response = mockMvc.perform(request)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("PENDING"))
                 .andReturn().getResponse().getContentAsString();

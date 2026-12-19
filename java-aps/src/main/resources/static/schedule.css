@@ -96,6 +96,20 @@ body:not([data-role]) [data-roles] { display: none !important; }
 .unassigned-card, .comparison-card { margin-top: 16px; }
 .comparison-card .card-body { padding-top: 16px; }
 .comparison-card .compare-grid { margin-bottom: 16px; }
+.task-lock-panel {
+    display: grid;
+    gap: 10px;
+    margin-top: 18px;
+    padding: 15px 16px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: rgba(127, 127, 127, .045);
+}
+.task-lock-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.task-lock-head h3 { margin: 0; font-size: 14px; }
+.task-lock-head .run-subbadges { display: flex; flex-wrap: wrap; gap: 6px; }
+.task-lock-form { display: grid; gap: 10px; margin-top: 3px; }
+.task-lock-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
 
 .util-cell { display: flex; align-items: center; gap: 9px; min-width: 145px; }
 .util-cell .mini-bar { flex: 1; }
@@ -125,6 +139,7 @@ body:not([data-role]) [data-roles] { display: none !important; }
 
 .route-head-main { flex: 1; min-width: 0; }
 .route-head { justify-content: space-between; }
+.route-actions { display: flex; align-items: center; gap: 8px; flex: none; flex-wrap: wrap; }
 .route-edit-notice {
     padding: 11px 12px;
     margin-bottom: 14px;
@@ -174,6 +189,46 @@ body:not([data-role]) [data-roles] { display: none !important; }
 .idempotency-hint { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line2); color: #667382; font-size: 10px; line-height: 1.7; overflow-wrap: anywhere; }
 .idempotency-hint code { color: var(--muted); font-size: 9.5px; }
 .audit-detail { max-width: 330px; color: var(--muted); font-size: 10.5px; line-height: 1.55; overflow-wrap: anywhere; }
+
+.scenario-dialog { width: min(1180px, calc(100vw - 36px)); max-width: 1180px; }
+.scenario-dialog .modal-body { max-height: calc(100vh - 205px); overflow: auto; }
+.scenario-notice {
+    padding: 12px 14px;
+    border: 1px solid rgba(255, 160, 77, .24);
+    border-radius: 9px;
+    background: rgba(255, 160, 77, .07);
+    color: #d2b393;
+    font-size: 12px;
+    line-height: 1.7;
+}
+.scenario-notice strong { color: var(--amber); }
+.scenario-notice.success { border-color: rgba(74, 196, 124, .22); background: rgba(74, 196, 124, .065); color: #a8c7b5; }
+.scenario-notice.success strong { color: var(--green); }
+.scenario-policy { display: flex; gap: 8px 20px; flex-wrap: wrap; margin: 12px 2px 4px; color: var(--muted); font-size: 11px; }
+.scenario-parent { margin-top: 12px; }
+.scenario-list { display: grid; gap: 12px; margin-top: 15px; }
+.scenario-row { padding: 13px 14px 14px; border: 1px solid var(--line); border-radius: 11px; background: rgba(255, 255, 255, .018); }
+.scenario-row-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.scenario-row-index { color: var(--primary2); font-size: 11px; font-weight: 700; white-space: nowrap; }
+.scenario-row-head .select { width: min(390px, 55%); margin-left: auto; padding: 7px 9px; font-size: 12px; }
+.scenario-row-head .btn { flex: none; }
+.scenario-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px 14px; }
+.scenario-fields .form-field { min-width: 0; }
+.scenario-fields .form-field.full { grid-column: 1 / -1; }
+.scenario-fields .input, .scenario-fields .select { width: 100%; }
+.scenario-time-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.scenario-add-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 12px; }
+.scenario-warnings { margin-top: 13px; padding: 11px 14px; border-radius: 9px; background: var(--amber-bg); color: #d4b184; font-size: 11px; line-height: 1.65; }
+.scenario-warnings ul { margin: 6px 0 0; padding-left: 19px; }
+.scenario-section-title { margin: 22px 0 10px; font-size: 13px; }
+.scenario-table-wrap { max-height: 310px; overflow: auto; }
+.scenario-table-wrap .data-table { min-width: 650px; }
+.scenario-metrics { max-width: 720px; }
+.scenario-metrics td:last-child, .scenario-metrics th:last-child { text-align: right; }
+.scenario-after-value { color: var(--text); font-weight: 700; }
+.scenario-formal-path { display: grid; gap: 10px; margin-top: 20px; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255, 255, 255, .025); color: var(--muted); font-size: 11px; line-height: 1.7; }
+.scenario-formal-path b { color: var(--text); font-size: 12px; }
+.scenario-link-row { display: flex; gap: 8px; flex-wrap: wrap; }
 
 @media (max-width: 1180px) {
     .exception-grid { grid-template-columns: 1fr; }

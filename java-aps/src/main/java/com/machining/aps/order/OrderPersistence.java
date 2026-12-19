@@ -25,7 +25,9 @@ public final class OrderPersistence {
             boolean materialReady,
             boolean programReady,
             String status,
-            int version
+            int version,
+            Integer shippingBufferMinutes,
+            LocalDateTime internalDueAt
     ) {
     }
 

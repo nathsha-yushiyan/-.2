@@ -50,6 +50,21 @@ public class MasterController {
         return masterService.resources(includeInactive);
     }
 
+    @PostMapping("/lines")
+    @PreAuthorize("hasAuthority('PERM_master:edit')")
+    public ResourceDirectory createLine(
+            @Valid @RequestBody ResourceAdminRequests.LineRequest request) {
+        return masterService.createLine(request);
+    }
+
+    @PutMapping("/lines/{code}")
+    @PreAuthorize("hasAuthority('PERM_master:edit')")
+    public ResourceDirectory updateLine(
+            @PathVariable String code,
+            @Valid @RequestBody ResourceAdminRequests.LineUpdateRequest request) {
+        return masterService.updateLine(code, request);
+    }
+
     @PostMapping("/equipment")
     @PreAuthorize("hasAuthority('PERM_master:edit')")
     public ResourceDirectory createEquipment(
@@ -116,6 +131,15 @@ public class MasterController {
             @PathVariable long id,
             @Valid @RequestBody ChangeoverRuleDtos.RuleRequest request) {
         return masterService.updateChangeoverRule(id, request);
+    }
+
+    @PutMapping("/routes/{code}/line")
+    @PreAuthorize("hasAuthority('PERM_master:edit')")
+    public RouteTemplate updateRouteLine(
+            @PathVariable String code,
+            @Valid @RequestBody RouteLineRequest request
+    ) {
+        return masterService.updateRouteLine(code, request);
     }
 
     @PutMapping("/routes/{code}/hours")

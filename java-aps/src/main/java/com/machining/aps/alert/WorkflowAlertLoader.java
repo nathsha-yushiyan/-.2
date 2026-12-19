@@ -11,6 +11,8 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.machining.aps.alert.AlertMapper.LineRow;
 import com.machining.aps.alert.AlertMapper.WorkflowRow;
+import com.machining.aps.auth.AppUserDetails;
+import com.machining.aps.workflow.WorkflowService;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -18,7 +20,8 @@ import org.springframework.stereotype.Component;
 
 /**
  * 业务审批待办预警（workflow）：急单、加班、工时调整、交期变更等待审批申请。
- * 加班申请按设备/班组/人员解析产线归属；其余申请从 payload 中取订单产线。
+ * 加班申请按设备/班组/人员解析产线归属；其余申请按订单当前产线过滤，
+ * 不能继续使用申请创建时写入 payload 的旧产线快照。
  */
 @Component
 class WorkflowAlertLoader {
@@ -31,15 +34,22 @@ class WorkflowAlertLoader {
 
     private final AlertMapper mapper;
     private final ObjectMapper objectMapper;
+    private final WorkflowService workflowService;
 
-    WorkflowAlertLoader(AlertMapper mapper, ObjectMapper objectMapper) {
+    WorkflowAlertLoader(AlertMapper mapper, ObjectMapper objectMapper,
+                        WorkflowService workflowService) {
         this.mapper = mapper;
         this.objectMapper = objectMapper;
+        this.workflowService = workflowService;
     }
 
-    void append(List<AlertCandidate> out, AlertLoadContext ctx) {
+    void append(List<AlertCandidate> out, AlertLoadContext ctx, AppUserDetails user) {
         for (WorkflowRow row : mapper.selectPendingWorkflows()) {
             String requestType = row.requestType();
+            if (!workflowService.canViewRequest(user, requestType, row.requestedBy(),
+                    row.decidedBy(), row.payloadJson(), ctx.personLines)) {
+                continue;
+            }
             String label = WORKFLOW_LABELS.getOrDefault(requestType, requestType);
             AlertCandidate c = new AlertCandidate("WF:" + row.id(),
                     "APPROVAL_" + requestType, "workflow", AlertTexts.WARNING);
@@ -79,12 +89,15 @@ class WorkflowAlertLoader {
             } else {
                 c.orderId = longValue(payload.get("orderId"));
                 c.productionNo = stringValue(payload.get("productionNo"));
-                String lineCode = stringValue(payload.get("lineCode"));
+                String lineCode = row.currentLineCode();
                 if (!isBlank(lineCode)) {
                     c.lineCode = lineCode;
                     LineRow line = ctx.lineMap.get(lineCode);
                     c.lineName = line != null ? line.name() : lineCode;
                     c.lineCodes = Set.of(lineCode);
+                } else {
+                    // Missing/deleted order or a non-order row must not fall back to stale payload scope.
+                    c.lineCodes = Set.of();
                 }
             }
             c.message = message.toString();

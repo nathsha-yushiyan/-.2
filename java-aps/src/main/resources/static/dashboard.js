@@ -3,7 +3,16 @@
 
     const state = {detail: null, runs: [], source: 'latest'};
     const el = id => document.getElementById(id);
-    const canPlan = () => document.body.dataset.role !== 'OPERATOR';
+    const canPublish = () => Aps.hasPermission('schedule:publish');
+    const canEdit = () => Aps.hasPermission('schedule:edit');
+    const globalScopeAllowed = () => Aps.getUser()?.dataScope === 'ALL';
+    const scopeText = run => {
+        if (!run?.scopeFiltered) return '';
+        const scope = Aps.getUser()?.dataScope;
+        if (scope === 'SELF') return '仅本人任务';
+        if (scope === 'LINE_SELF') return '授权产线 + 本人任务';
+        return '仅授权产线';
+    };
 
     async function load() {
         await Promise.all([loadDetail(), loadRuns()]);
@@ -46,15 +55,20 @@
 
     function renderContext(detail) {
         if (!detail) {
+            const canCreate = canEdit() && globalScopeAllowed();
             el('runContext').innerHTML = `<div class="run-banner empty-banner">
-                <div><strong>还没有排产版本</strong><span>生成第一份试排后，这里会显示交期风险、甘特任务和设备负荷。</span></div>
-                <button class="btn primary" id="firstPreviewBtn" type="button">${Aps.icon('play')}生成第一版试排</button>
+                <div><strong>${canCreate ? '还没有排产版本' : '当前范围内没有可显示的排产结果'}</strong><span>${canCreate
+                    ? '生成第一份试排后，这里会显示交期风险、甘特任务和设备负荷。'
+                    : '全厂试排仅允许全厂数据范围账号操作；已有版本只会显示当前范围内的任务和订单。'}</span></div>
+                ${canCreate ? '<button class="btn primary" id="firstPreviewBtn" type="button">'
+                    + `${Aps.icon('play')}生成第一版试排</button>` : ''}
             </div>`;
-            el('firstPreviewBtn').addEventListener('click', openPreview);
+            el('firstPreviewBtn')?.addEventListener('click', openPreview);
             return;
         }
         const run = detail.run;
         const comparison = detail.comparison;
+        const globalWriteAllowed = globalScopeAllowed() && !run.scopeFiltered;
         el('runContext').innerHTML = `<div class="run-banner">
             <div class="run-banner-main">
                 <div class="run-banner-title">
@@ -62,16 +76,18 @@
                     ${Aps.runStatusPill(run.status)}
                     ${run.baseline ? Aps.pill('比较基线', 'purple') : ''}
                     ${state.source === 'latest' && run.status === 'DRAFT' ? Aps.pill('尚未发布到现场', 'amber') : ''}
+                    ${run.scopeFiltered ? Aps.pill(`数据范围：${scopeText(run)}`, 'amber') : ''}
                 </div>
                 <div class="run-banner-sub">${Aps.fmtDateTime(run.createdAt)} · ${Aps.esc(run.note || '未填写说明')}
-                    ${run.parentRunId ? ` · 父版本 #${run.parentRunId}` : ''}</div>
+                    ${run.parentRunId ? ` · 父版本 #${run.parentRunId}` : ''}
+                    ${run.scopeFiltered ? ' · 指标仅按当前范围内可见任务和订单重算' : ''}</div>
             </div>
             <div class="run-banner-actions">
                 ${state.source === 'latest' ? '<button class="btn small" id="currentBtn" type="button">查看当前发布</button>' : '<button class="btn small" id="latestBtn" type="button">查看最新版本</button>'}
                 <a class="btn small" href="/gantt.html?run=${run.id}">打开甘特</a>
                 ${comparison ? `<button class="btn small" id="comparisonBtn" type="button">影响变化 ${comparison.changed}</button>` : ''}
-                ${canPlan() && run.status === 'DRAFT' ? `<button class="btn small primary" id="publishBtn" type="button">发布此版</button>` : ''}
-                ${canPlan() && !run.baseline ? `<button class="btn small" id="baselineBtn" type="button">设为基线</button>` : ''}
+                ${canPublish() && globalWriteAllowed && run.status === 'DRAFT' ? `<button class="btn small primary" id="publishBtn" type="button">发布此版</button>` : ''}
+                ${canEdit() && globalWriteAllowed && !run.baseline ? `<button class="btn small" id="baselineBtn" type="button">设为基线</button>` : ''}
             </div>
         </div>`;
         el('currentBtn')?.addEventListener('click', () => loadDetail('current'));
@@ -165,7 +181,7 @@
             el('scheduleAdvice').textContent = '先维护订单、工艺和生产日历，再生成试排。当前不计算效率系数和客户优先级，所有订单按交期优先排序。';
             return;
         }
-        const metrics = detail.run.metrics;
+        const metrics = detail.run.metrics || {};
         const unassigned = detail.tasks.filter(task => task.unassigned).length;
         const notReady = detail.orders.filter(order => order.remainingQty > 0
             && (!order.materialReady || !order.programReady)).length;
@@ -189,13 +205,14 @@
                 <td><a class="order-number" href="/gantt.html?run=${run.id}">#${run.id}</a>${run.parentRunId ? `<div class="product-sub">父版 #${run.parentRunId}</div>` : ''}</td>
                 <td>${Aps.fmtDateTime(run.createdAt)}</td>
                 <td>${Aps.esc({MANUAL: '手动试排', ORDER_CHANGE: '订单变更', URGENT_ORDER: '急单/插单', EQUIPMENT_FAILURE: '设备故障', PERSON_LEAVE: '人员请假'}[run.triggerType] || run.triggerType || '—')}</td>
-                <td>${Aps.runStatusPill(run.status)}${run.baseline ? ' ' + Aps.pill('基线', 'purple') : ''}</td>
+                <td>${Aps.runStatusPill(run.status)}${run.baseline ? ' ' + Aps.pill('基线', 'purple') : ''}
+                    ${run.scopeFiltered ? `<div class="product-sub" title="版本指标仅全厂范围保存；当前列表不返回全厂指标">仅显示数据范围</div>` : ''}</td>
                 <td class="num">${metrics.totalTasks ?? '—'} / ${metrics.altTasks ?? '—'}</td>
                 <td class="num ${metrics.late ? 'text-red' : ''}">${metrics.late ?? '—'}</td>
                 <td class="run-note" title="${Aps.esc(run.note || '')}">${Aps.esc(run.note || '—')}</td>
                 <td><div class="row-actions">
                     <a class="btn small" href="/gantt.html?run=${run.id}">查看</a>
-                    ${canPlan() && run.status === 'DRAFT' ? `<button class="btn small primary" data-publish="${run.id}" type="button">发布</button>` : ''}
+                    ${canPublish() && globalScopeAllowed() && !run.scopeFiltered && run.status === 'DRAFT' ? `<button class="btn small primary" data-publish="${run.id}" type="button">发布</button>` : ''}
                 </div></td>
             </tr>`;
         }).join('');
@@ -213,6 +230,14 @@
     }
 
     function openPreview() {
+        if (!canEdit()) {
+            Aps.toast('当前账号没有试排权限', 'warn');
+            return;
+        }
+        if (!globalScopeAllowed()) {
+            Aps.toast('试排会生成全厂计划，仅允许全厂数据范围的账号操作', 'warn');
+            return;
+        }
         ScheduleUi.openPreviewDialog({
             onCreated: async detail => {
                 window.location.href = `/gantt.html?run=${detail.run.id}`;
@@ -234,5 +259,5 @@
         renderContext(state.detail);
         renderRuns();
     });
-    load();
+    Aps.whenUserReady().then(load);
 })();

@@ -54,7 +54,8 @@ public interface AlertMapper {
     }
 
     record WorkflowRow(long id, String requestNo, String requestType, String entityType, String entityId,
-                       String title, String payloadJson, LocalDateTime createdAt, String requestedByName) {
+                       String title, String payloadJson, LocalDateTime createdAt, long requestedBy,
+                       Long decidedBy, String requestedByName, String currentLineCode) {
     }
 
     record PlanApprovalRow(long id, long runId, String node, String lineCode, String lineName,
@@ -144,8 +145,13 @@ public interface AlertMapper {
 
     @Select("SELECT w.id, w.request_no AS requestNo, w.request_type AS requestType, "
             + "w.entity_type AS entityType, w.entity_id AS entityId, w.title, "
-            + "w.payload_json AS payloadJson, w.created_at AS createdAt, u.display_name AS requestedByName "
+            + "w.payload_json AS payloadJson, w.created_at AS createdAt, "
+            + "w.requested_by AS requestedBy, w.decided_by AS decidedBy, "
+            + "u.display_name AS requestedByName, "
+            + "o.line_code AS currentLineCode "
             + "FROM workflow_request w JOIN app_user u ON u.id = w.requested_by "
+            + "LEFT JOIN sales_order o ON w.entity_type = 'ORDER' "
+            + "AND o.id = CAST(w.entity_id AS UNSIGNED) "
             + "WHERE w.status = 'PENDING' AND w.request_type IN ('URGENT', 'OVERTIME', 'WORKTIME', 'DUE_CHANGE') "
             + "ORDER BY w.created_at, w.id")
     List<WorkflowRow> selectPendingWorkflows();

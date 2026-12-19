@@ -3,7 +3,16 @@
 
     const state = {lines: [], routes: [], equipment: [], lineCode: ''};
     const el = id => document.getElementById(id);
-    const canEdit = () => document.body.dataset.role !== 'OPERATOR';
+    const canEdit = () => Aps.hasPermission('process:edit');
+    const canManageLines = () => Aps.hasPermission('master:edit');
+
+    function lineOptions(route) {
+        const lines = [...state.lines];
+        if (route.lineCode && !lines.some(line => line.code === route.lineCode)) {
+            lines.unshift({code: route.lineCode, name: `${route.lineCode}（当前已停用）`});
+        }
+        return lines.map(line => `<option value="${Aps.esc(line.code)}" ${line.code === route.lineCode ? 'selected' : ''}>${Aps.esc(line.name || line.shortName || line.code)} · ${Aps.esc(line.code)}</option>`).join('');
+    }
 
     async function load() {
         try {
@@ -61,7 +70,10 @@
             <div class="route-head">
                 <div class="route-head-main"><div class="route-title">${Aps.esc(route.label || route.productName || route.code)}</div>
                     <div class="route-sub">${Aps.esc(route.code)} · ${Aps.esc(lineName(route.lineCode))} · ${Aps.esc(route.productName || '')}</div></div>
-                ${canEdit() ? `<button class="btn small" data-edit-route="${Aps.esc(route.code)}" type="button">${Aps.icon('edit')}编辑工时</button>` : ''}
+                <div class="route-actions">
+                    ${canManageLines() ? `<button class="btn small" data-line-route="${Aps.esc(route.code)}" type="button">调整产线</button>` : ''}
+                    ${canEdit() ? `<button class="btn small" data-edit-route="${Aps.esc(route.code)}" type="button">${Aps.icon('edit')}编辑工时</button>` : ''}
+                </div>
             </div>
             <div class="route-ops">${route.operations.map(op => `<div class="route-op">
                 <div class="route-op-name">${op.seq}. ${Aps.esc(op.name)}</div>
@@ -72,6 +84,45 @@
         </article>`).join('');
         el('routeList').querySelectorAll('[data-edit-route]').forEach(button => {
             button.addEventListener('click', () => openHoursEditor(button.dataset.editRoute));
+        });
+        el('routeList').querySelectorAll('[data-line-route]').forEach(button => {
+            button.addEventListener('click', () => openLineEditor(button.dataset.lineRoute));
+        });
+    }
+
+    function openLineEditor(code) {
+        const route = state.routes.find(item => item.code === code);
+        if (!route) return;
+        const content = Aps.openModal(`调整路线产线 · ${route.label || route.productName || route.code}`, `
+            <form id="routeLineForm">
+                <div class="route-edit-notice">路线产线只决定之后新建订单的默认归属和可选设备范围。此操作不会批量修改已有订单，也不会重写订单工序或已发布计划；已有订单请在订单详情中单独改线。</div>
+                <div class="form-field">
+                    <label class="form-label" for="routeLineCode">路线所属产线 *</label>
+                    <select class="select" id="routeLineCode" name="lineCode" required>${lineOptions(route)}</select>
+                </div>
+                <div class="form-error" data-form-error hidden></div>
+            </form>`, `
+            <button class="btn" type="button" data-modal-close>取消</button>
+            <button class="btn primary" type="submit" form="routeLineForm">保存路线产线</button>`);
+        content.querySelectorAll('[data-modal-close]').forEach(button => button.addEventListener('click', Aps.closeModal));
+        const form = content.querySelector('#routeLineForm');
+        form.addEventListener('submit', async event => {
+            event.preventDefault();
+            Aps.clearFormErrors(content);
+            const submit = content.querySelector('[type="submit"]');
+            Aps.setBusy(submit, true, '保存中…');
+            try {
+                await Aps.api(`/api/master/routes/${encodeURIComponent(code)}/line`, {
+                    method: 'PUT',
+                    body: JSON.stringify({lineCode: form.elements.lineCode.value})
+                });
+                Aps.closeModal();
+                Aps.toast('路线产线已保存；已有订单未被修改', 'success');
+                await load();
+            } catch (error) {
+                Aps.showFormError(content, error);
+                Aps.setBusy(submit, false);
+            }
         });
     }
 
@@ -138,5 +189,5 @@
     });
     el('refreshRoutesBtn').addEventListener('click', load);
     document.addEventListener('aps:user', renderRoutes);
-    load();
+    Aps.whenUserReady().then(load);
 })();

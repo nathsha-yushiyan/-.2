@@ -8,6 +8,7 @@
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23ff6900'/%3E%3Cpath d='M8 22V10l8 7 8-7v12' fill='none' stroke='white' stroke-width='2.5' stroke-linejoin='round'/%3E%3C/svg%3E">
     <link rel="stylesheet" href="/styles.css">
     <link rel="stylesheet" href="/login.css">
+<link rel="stylesheet" href="/readability.css">
 </head>
 <body class="login-page">
 <main class="login-shell">
@@ -22,9 +23,9 @@
             <p>订单、工艺、产能、异常和现场报工共用一份数据。试排不覆盖已发布计划，每次调整都有版本记录。</p>
         </div>
         <div class="login-features">
-            <span>有限能力排产</span><span>设备 / 人员双约束</span><span>PC 与手机内网共用</span>
+            <span>有限能力排产</span><span>设备 / 人员双约束</span><span>PC 内网工作台</span>
         </div>
-        <div class="login-version">正式 MVP · 本地试运行 · 全部使用虚拟演示数据</div>
+        <div class="login-version">比赛演示环境 · 本地试运行 · 全部使用虚拟演示数据</div>
     </section>
 
     <section class="login-form-panel">
@@ -44,7 +45,12 @@
                 <div class="login-error" id="loginError" role="alert" hidden></div>
                 <button class="btn primary login-submit" id="loginSubmit" type="submit">登录</button>
             </form>
-            <p class="login-security">仅限授权人员使用。不要在公用电脑上保存密码；开放手机或内网访问前，请先修改初始密码。</p>
+            <section id="demoAccounts" class="local-accounts" aria-label="演示账号提示" hidden>
+                <div class="local-accounts-title" id="demoAccountsTitle">演示账号（点击填入）</div>
+                <div class="account-chips" id="demoAccountChips"></div>
+                <p class="demo-accounts-notice" id="demoAccountsNotice"></p>
+            </section>
+            <p class="login-security">仅限授权人员使用。不要在公用电脑上保存密码；开放内网访问前，请先修改初始密码并确认访问范围。</p>
 
             <form id="forcePasswordForm" class="force-password-card" autocomplete="off" hidden>
                 <h3>请先修改初始密码</h3>

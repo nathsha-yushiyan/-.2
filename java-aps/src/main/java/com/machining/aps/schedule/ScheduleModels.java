@@ -75,6 +75,14 @@ public final class ScheduleModels {
                     "INTERNAL", false, false, 0, null);
         }
 
+        public Operation withMinutes(double setup, double unit) {
+            return new Operation(seq, name, group, setup, unit, plannedQty, completedQty,
+                    started, locked, fixedEquipmentCode, fixedPersonCode,
+                    designatedEquipmentCode, minPrecisionLevel, preparationFamily, toolGroup,
+                    fixtureGroup, executionMode, firstArticleRequired, inspectionRequired,
+                    waitMinutes, outsourcingLeadDays);
+        }
+
         public boolean complete() {
             return completedQty >= plannedQty;
         }
@@ -122,6 +130,18 @@ public final class ScheduleModels {
                     readyAt, sizeCode, materialReady, programReady, operations, lotId, lotNo,
                     internalDueAt, customerLevel, orderType, value);
         }
+
+        public Order withDueAt(LocalDateTime customerDueAt, LocalDateTime internalDueAt) {
+            return new Order(id, orderKey, productName, routeCode, lineCode, customerDueAt,
+                    orderDate, readyAt, sizeCode, materialReady, programReady, operations,
+                    lotId, lotNo, internalDueAt, customerLevel, orderType, urgentLevel);
+        }
+
+        public Order withOperations(List<Operation> value) {
+            return new Order(id, orderKey, productName, routeCode, lineCode, dueAt, orderDate,
+                    readyAt, sizeCode, materialReady, programReady, value, lotId, lotNo,
+                    internalDueAt, customerLevel, orderType, urgentLevel);
+        }
     }
 
     public record ResourceInterval(
@@ -150,6 +170,20 @@ public final class ScheduleModels {
         }
     }
 
+    /** A task from the selected parent run, used for frozen anchors and continuity. */
+    public record PreviousTask(
+            long orderId,
+            long lotId,
+            int opIndex,
+            int splitNo,
+            int allocatedQty,
+            String machineCode,
+            String personCode,
+            LocalDateTime startAt,
+            LocalDateTime endAt
+    ) {
+    }
+
     public record ScheduleInput(
             LocalDateTime now,
             int slotMinutes,
@@ -165,8 +199,23 @@ public final class ScheduleModels {
             List<ResourceInterval> machineOvertime,
             List<ResourceInterval> personOvertime,
             boolean changeoverEnabled,
-            Map<String, Integer> changeoverMinutes
+            Map<String, Integer> changeoverMinutes,
+            List<PreviousTask> previousTasks
     ) {
+        public ScheduleInput(LocalDateTime now, int slotMinutes, int horizonDays,
+                             List<Machine> machines, List<Person> people, List<Order> orders,
+                             List<ResourceInterval> downtime, List<ResourceInterval> leave,
+                             List<WorkWindow> workWindows, Map<String, List<String>> allowedGroups,
+                             SchedulingOptions options,
+                             List<ResourceInterval> machineOvertime,
+                             List<ResourceInterval> personOvertime,
+                             boolean changeoverEnabled,
+                             Map<String, Integer> changeoverMinutes) {
+            this(now, slotMinutes, horizonDays, machines, people, orders, downtime, leave,
+                    workWindows, allowedGroups, options, machineOvertime, personOvertime,
+                    changeoverEnabled, changeoverMinutes, List.of());
+        }
+
         public ScheduleInput(LocalDateTime now, int slotMinutes, int horizonDays,
                              List<Machine> machines, List<Person> people, List<Order> orders,
                              List<ResourceInterval> downtime, List<ResourceInterval> leave,
@@ -200,7 +249,26 @@ public final class ScheduleModels {
         public ScheduleInput withOrders(List<Order> value) {
             return new ScheduleInput(now, slotMinutes, horizonDays, machines, people, value,
                     downtime, leave, workWindows, allowedGroups, options,
-                    machineOvertime, personOvertime, changeoverEnabled, changeoverMinutes);
+                    machineOvertime, personOvertime, changeoverEnabled, changeoverMinutes,
+                    previousTasks);
+        }
+
+        public ScheduleInput withPreviousTasks(List<PreviousTask> value) {
+            return new ScheduleInput(now, slotMinutes, horizonDays, machines, people, orders,
+                    downtime, leave, workWindows, allowedGroups, options,
+                    machineOvertime, personOvertime, changeoverEnabled, changeoverMinutes,
+                    value);
+        }
+
+        public ScheduleInput withResourceIntervals(
+                List<ResourceInterval> downtimeValue,
+                List<ResourceInterval> leaveValue,
+                List<ResourceInterval> machineOvertimeValue,
+                List<ResourceInterval> personOvertimeValue) {
+            return new ScheduleInput(now, slotMinutes, horizonDays, machines, people, orders,
+                    downtimeValue, leaveValue, workWindows, allowedGroups, options,
+                    machineOvertimeValue, personOvertimeValue, changeoverEnabled,
+                    changeoverMinutes, previousTasks);
         }
     }
 
@@ -318,7 +386,24 @@ public final class ScheduleModels {
             int changed,
             int machineChanges,
             int startChanges,
-            List<OrderImpact> impacts
+            int personChanges,
+            List<OrderImpact> impacts,
+            int frozenConflicts,
+            boolean scopeFiltered
     ) {
+        public Comparison(int changed, int machineChanges, int startChanges,
+                          int personChanges, List<OrderImpact> impacts, int frozenConflicts) {
+            this(changed, machineChanges, startChanges, personChanges, impacts, frozenConflicts, false);
+        }
+
+        public Comparison(int changed, int machineChanges, int startChanges,
+                          List<OrderImpact> impacts, int frozenConflicts) {
+            this(changed, machineChanges, startChanges, 0, impacts, frozenConflicts, false);
+        }
+
+        public Comparison(int changed, int machineChanges, int startChanges,
+                          List<OrderImpact> impacts) {
+            this(changed, machineChanges, startChanges, 0, impacts, 0, false);
+        }
     }
 }

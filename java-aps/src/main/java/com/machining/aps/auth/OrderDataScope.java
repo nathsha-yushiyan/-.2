@@ -3,6 +3,9 @@ package com.machining.aps.auth;
 import com.machining.aps.common.ApiException;
 import org.springframework.stereotype.Component;
 
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -36,11 +39,30 @@ public class OrderDataScope {
     /** For order-centric batch/delivery operations that have no personal owner column. */
     public OrderAccessMapper.OrderScope requireAccessibleOrder(long orderId) {
         OrderAccessMapper.OrderScope order = requireOrder(orderId);
+        requireAccessibleLine(order.lineCode());
+        return order;
+    }
+
+    public void requireAccessibleLine(String lineCode) {
         AppUserDetails user = requireUser();
-        if ("ALL".equals(user.dataScope()) || rbacService.canAccessLine(user, order.lineCode())) {
-            return order;
+        if (!"ALL".equals(user.dataScope()) && !canAccessLine(user, lineCode)) {
+            throw denied();
         }
-        throw denied();
+    }
+
+    public boolean canAccessLine(AppUserDetails user, String lineCode) {
+        return rbacService.canAccessLine(user, lineCode);
+    }
+
+    public Map<Long, String> findOrderLines(Collection<Long> orderIds) {
+        if (orderIds == null || orderIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, String> lines = new HashMap<>();
+        for (OrderAccessMapper.OrderScope order : mapper.findOrderScopesByIds(orderIds)) {
+            lines.put(order.id(), order.lineCode());
+        }
+        return lines;
     }
 
     /** SELF task-pool access is additionally constrained by the bound person's qualifications. */
@@ -56,6 +78,17 @@ public class OrderDataScope {
             return new LineFilter(false, Set.of());
         }
         return new LineFilter(true, user.lineCodes());
+    }
+
+    /** Orders have no reliable owner column: SELF and unknown scopes fail closed. */
+    public LineFilter orderLineFilter(AppUserDetails user) {
+        if ("ALL".equals(user.dataScope())) {
+            return new LineFilter(false, Set.of());
+        }
+        if (restrictToLines(user)) {
+            return new LineFilter(true, user.lineCodes());
+        }
+        return new LineFilter(true, Set.of());
     }
 
     public boolean selfOnlyReports(AppUserDetails user) {

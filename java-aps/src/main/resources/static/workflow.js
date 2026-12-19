@@ -51,10 +51,23 @@
         el.typeFilter.addEventListener('change', load);
         state.user = await Aps.whenUserReady();
         if (!state.user) return;
-        document.getElementById('planFlowLink').hidden = !['plan:submit', 'plan:approve', 'plan:sign']
+        document.getElementById('planFlowLink').hidden = !['plan:submit', 'plan:approve', 'plan:sign', 'schedule:publish']
             .some(permission => Aps.hasPermission(permission));
         renderCreateButtons();
+        const params = new URLSearchParams(location.search);
+        const requestedType = params.get('type');
+        const validType = requestedType && TYPES[requestedType]
+            && [...el.typeFilter.options].some(option => option.value === requestedType);
+        if (validType) el.typeFilter.value = requestedType;
         await load();
+        const targetOrderId = Number(params.get('orderId'));
+        if (validType && targetOrderId > 0) {
+            if (Aps.hasPermission(CREATE_PERMISSION[requestedType])) {
+                await openCreate(requestedType, targetOrderId);
+            } else {
+                Aps.toast('当前账号没有发起该类申请的权限', 'warn');
+            }
+        }
     }
 
     async function load() {
@@ -251,7 +264,53 @@
         });
     }
 
-    async function openCreate(type) {
+    function openCancel(request) {
+        const body = `<form id="cancelForm">
+            <label class="form-field full"><span>取消原因 *</span>
+                <textarea class="input" name="comment" rows="4" maxlength="1024" required
+                    placeholder="说明不再需要本次申请的原因"></textarea></label>
+            <div class="form-error full" data-form-error hidden></div>
+        </form>`;
+        const footer = `<button class="btn" type="button" data-modal-close>返回</button>
+            <button class="btn danger" type="submit" form="cancelForm">确认取消申请</button>`;
+        const content = Aps.openModal(`取消${TYPES[request.requestType][0]}申请`, body, footer);
+        const form = content.querySelector('#cancelForm');
+        form.addEventListener('submit', async event => {
+            event.preventDefault();
+            const submit = content.querySelector('button[type="submit"]');
+            Aps.clearFormErrors(content);
+            Aps.setBusy(submit, true, '取消中…');
+            try {
+                await Aps.api(`/api/workflow/requests/${request.id}/cancel`, {
+                    method: 'POST',
+                    body: JSON.stringify({comment: form.elements.comment.value.trim()})
+                });
+                Aps.closeModal();
+                Aps.toast('申请已取消', 'ok');
+                await load();
+            } catch (error) {
+                Aps.showFormError(content, error);
+                Aps.setBusy(submit, false);
+            }
+        });
+    }
+
+    function newRequestKey() {
+        if (globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function') {
+            return `wf_${globalThis.crypto.randomUUID()}`;
+        }
+        const bytes = new Uint8Array(16);
+        if (globalThis.crypto && typeof globalThis.crypto.getRandomValues === 'function') {
+            globalThis.crypto.getRandomValues(bytes);
+        } else {
+            for (let index = 0; index < bytes.length; index += 1) {
+                bytes[index] = Math.floor(Math.random() * 256);
+            }
+        }
+        return `wf_${Array.from(bytes, value => value.toString(16).padStart(2, '0')).join('')}`;
+    }
+
+    async function openCreate(type, targetOrderId = null) {
         let options;
         try {
             options = await Aps.api(`/api/workflow/requests/options?requestType=${type}&limit=50`);
@@ -328,6 +387,31 @@
                 };
                 orderSelect.addEventListener('change', invalidateImpact);
                 form.elements.urgentLevel.addEventListener('input', invalidateImpact);
+            }
+            orderSelect.innerHTML = orderOptionsHtml(options.orders);
+            if (targetOrderId && !options.orders.some(item => item.id === targetOrderId)) {
+                orderSelect.innerHTML = '<option value="">正在定位链接中的订单…</option>';
+                try {
+                    const targetDetail = await Aps.api(`/api/orders/${targetOrderId}`);
+                    if (targetDetail.status === 'COMPLETED' || targetDetail.status === 'CANCELLED') {
+                        throw new Error('该订单已完成或已取消，不能再发起该类申请');
+                    }
+                    const result = await Aps.api(`/api/workflow/requests/options?requestType=${type}`
+                        + `&limit=50&keyword=${encodeURIComponent(targetDetail.productionNo)}`);
+                    const target = result.orders.find(item => item.id === targetOrderId);
+                    if (!target) {
+                        throw new Error('未在可申请订单中找到该订单，可能已关闭或不在当前账号的数据范围内');
+                    }
+                    options.orders = result.orders;
+                    orderSelect.innerHTML = orderOptionsHtml(options.orders);
+                    form.elements.keyword.value = targetDetail.productionNo;
+                } catch (error) {
+                    orderSelect.innerHTML = '<option value="">未定位到目标订单，请手动搜索</option>';
+                    Aps.showFormError(content, error);
+                }
+            }
+            if (targetOrderId && options.orders.some(item => item.id === targetOrderId)) {
+                orderSelect.value = String(targetOrderId);
             }
             updateOrderDetails();
         } else {

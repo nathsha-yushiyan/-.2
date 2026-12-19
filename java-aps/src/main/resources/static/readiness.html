@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>齐套与准备 · 一木乐业机加排产</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23ff6900'/%3E%3Cpath d='M8 22V10l8 7 8-7v12' fill='none' stroke='white' stroke-width='2.5' stroke-linejoin='round'/%3E%3C/svg%3E">
+    <link rel="stylesheet" href="/styles.css">
+    <link rel="stylesheet" href="/batch.css">
+    <link rel="stylesheet" href="/operations.css">
+    <link rel="stylesheet" href="/readability.css">
+</head>
+<body data-page="readiness">
+<div class="app">
+    <aside class="sidebar">
+        <div class="brand">
+            <div class="brand-mark">AI</div>
+            <div><div class="brand-title">一木乐业机加排产</div><div class="brand-sub">YIMU APS</div></div>
+        </div>
+        <nav class="nav" id="desktopNav" aria-label="主导航"></nav>
+        <div class="side-foot"><div id="userBox"></div><div><span class="status-dot"></span>物料、程序与来料检验准备核查</div></div>
+    </aside>
+    <main class="main">
+        <header class="topbar">
+            <div>
+                <h1 class="page-title">齐套与准备</h1>
+                <p class="page-sub">按订单核查物料、加工程序和来料检验；准备期限与预警天数由系统设置决定。</p>
+            </div>
+            <div class="top-actions no-print">
+                <button class="btn" id="refreshBtn" type="button">刷新</button>
+            </div>
+        </header>
+        <div class="content">
+            <div class="snapshot-notice ops-notice" id="releaseNotice">正在读取齐套边界说明…</div>
+            <section class="card batch-toolbar no-print">
+                <form class="ops-filter-grid" id="filterForm" style="width:100%">
+                    <label class="form-field"><span>生产编号 / 采购单 / 产品</span><input class="input" id="filterKeyword" placeholder="支持模糊匹配"></label>
+                    <label class="form-field"><span>订单 ID（预警精确定位）</span><input class="input" id="filterOrderId" type="number" min="1" step="1" placeholder="例如 1024"></label>
+                    <label class="form-field"><span>产线</span><select class="select" id="filterLine"><option value="">全部可访问产线</option></select></label>
+                    <label class="form-field"><span>订单状态</span><select class="select" id="filterStatus">
+                        <option value="ACTIVE">进行中（默认）</option>
+                        <option value="ALL">全部状态</option>
+                        <option value="OPEN">待排产 / 已创建</option>
+                        <option value="IN_PROGRESS">生产中</option>
+                        <option value="COMPLETED">已完成</option>
+                        <option value="CANCELLED">已取消</option>
+                    </select></label>
+                    <label class="form-field"><span>风险</span><select class="select" id="filterRisk">
+                        <option value="">全部风险</option>
+                        <option value="OVERDUE">已延期（准备或交期）</option>
+                        <option value="URGENT">紧急</option>
+                        <option value="SOON">临近</option>
+                        <option value="NOT_READY">未齐套</option>
+                        <option value="READY">已齐套</option>
+                        <option value="DONE">已完成 / 已取消</option>
+                    </select></label>
+                    <label class="form-field"><span>每页条数</span><select class="select" id="filterSize">
+                        <option value="20">20 条</option><option value="50" selected>50 条</option>
+                        <option value="100">100 条</option><option value="200">200 条</option>
+                    </select></label>
+                    <div class="ops-filter-actions">
+                        <button class="btn" id="resetBtn" type="button">重置</button>
+                        <button class="btn primary" type="submit">查询</button>
+                    </div>
+                </form>
+            </section>
+            <section class="ops-stats" id="readinessStats"></section>
+            <section class="card">
+                <div class="card-head">
+                    <div><div class="card-title"><span class="bar"></span>订单准备明细</div>
+                        <div class="card-sub" id="resultSummary">正在读取…</div></div>
+                </div>
+                <div class="table-wrap">
+                    <table class="data-table">
+                        <thead><tr><th>订单 / 产品</th><th>产线 / 数量</th><th>客户交期</th><th>物料</th><th>程序</th><th>来料检验</th><th>责任人 / 缺料原因</th><th>风险</th><th class="no-print">操作</th></tr></thead>
+                        <tbody id="readinessRows"><tr><td colspan="9" class="empty">正在读取齐套记录…</td></tr></tbody>
+                    </table>
+                </div>
+                <div class="pager no-print" id="readinessPager"></div>
+            </section>
+        </div>
+    </main>
+</div>
+<nav class="mobile-nav" aria-label="移动端导航"><div class="mobile-nav-in" id="mobileNavIn"></div></nav>
+<script src="/common.js" defer></script>
+<script src="/readiness.js" defer></script>
+</body>
+</html>

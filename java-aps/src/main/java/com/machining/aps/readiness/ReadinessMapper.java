@@ -61,6 +61,9 @@ public interface ReadinessMapper {
                          OR o.customer_order_no LIKE CONCAT('%', #{keyword}, '%')
                          OR o.product_name LIKE CONCAT('%', #{keyword}, '%'))
                 </if>
+                <if test="orderId != null">
+                    AND o.id = #{orderId}
+                </if>
                 <if test="lineCode != null and lineCode != ''">
                     AND o.line_code = #{lineCode}
                 </if>
@@ -84,6 +87,7 @@ public interface ReadinessMapper {
             """)
     List<ReadinessRow> selectOrders(
             @Param("keyword") String keyword,
+            @Param("orderId") Long orderId,
             @Param("lineCode") String lineCode,
             @Param("status") String status,
             @Param("allLines") boolean allLines,

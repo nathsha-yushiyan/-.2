@@ -21,12 +21,25 @@ import java.util.List;
 @Mapper
 public interface MasterMapper {
     @Select("""
-            SELECT code, name, short_name, description, color
+            SELECT code, name, short_name, description, color, active
             FROM production_line
             WHERE active = 1
             ORDER BY code
             """)
     List<LineTemplate> findActiveLines();
+
+    @Select("""
+            SELECT code, name, short_name, description, color, active
+            FROM production_line
+            ORDER BY code
+            """)
+    List<LineTemplate> findAllLines();
+
+    @Select("""
+            SELECT code, name, short_name, description, color, active
+            FROM production_line WHERE code = #{code}
+            """)
+    LineTemplate findLineByCode(@Param("code") String code);
 
     @Select("""
             SELECT code, line_code, product_name, label
@@ -147,6 +160,9 @@ public interface MasterMapper {
     @Select("SELECT code, name, line_code AS lineCode, active FROM work_group ORDER BY code")
     List<WorkGroup> findAllWorkGroups();
 
+    @Select("SELECT code, name, line_code AS lineCode, active FROM work_group WHERE code = #{code}")
+    WorkGroup findWorkGroupByCode(@Param("code") String code);
+
     @Select("SELECT COUNT(*) FROM equipment WHERE code = #{code}")
     int countEquipment(@Param("code") String code);
 
@@ -158,6 +174,23 @@ public interface MasterMapper {
 
     @Select("SELECT COUNT(*) FROM work_group WHERE code = #{code}")
     int countWorkGroup(@Param("code") String code);
+
+    @Insert("""
+            INSERT INTO production_line (code, name, short_name, description, color, active)
+            VALUES (#{code}, #{name}, #{shortName}, #{description,jdbcType=VARCHAR}, #{color}, #{active})
+            """)
+    int insertLine(@Param("code") String code, @Param("name") String name,
+                   @Param("shortName") String shortName, @Param("description") String description,
+                   @Param("color") String color, @Param("active") boolean active);
+
+    @Update("""
+            UPDATE production_line SET name = #{name}, short_name = #{shortName},
+                   description = #{description,jdbcType=VARCHAR}, color = #{color}, active = #{active}
+            WHERE code = #{code}
+            """)
+    int updateLine(@Param("code") String code, @Param("name") String name,
+                   @Param("shortName") String shortName, @Param("description") String description,
+                   @Param("color") String color, @Param("active") boolean active);
 
     @Insert("""
             INSERT INTO equipment (code, name, machine_group, spec, max_size,
@@ -255,6 +288,15 @@ public interface MasterMapper {
             """)
     int updateWorkGroup(@Param("code") String code, @Param("name") String name,
                         @Param("lineCode") String lineCode, @Param("active") boolean active);
+
+    @Update("""
+            UPDATE process_route
+            SET line_code = #{lineCode}
+            WHERE code = #{routeCode}
+              AND active = 1
+            """)
+    int updateRouteLine(@Param("routeCode") String routeCode,
+                        @Param("lineCode") String lineCode);
 
     @Update("""
             UPDATE route_operation

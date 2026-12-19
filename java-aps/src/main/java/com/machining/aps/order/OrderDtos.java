@@ -151,6 +151,30 @@ public final class OrderDtos {
             LocalDateTime dueAt,
 
             @Min(value = 0, message = "订单版本不正确")
+            int version,
+
+            @Size(max = 32, message = "产线编码过长")
+            String lineCode,
+
+            @NotBlank(message = "请填写本次修改原因")
+            @Size(max = 500, message = "修改原因不能超过 500 个字符")
+            String reason
+    ) {
+        public UpdateRequest(int qty, LocalDateTime dueAt, int version) {
+            this(qty, dueAt, version, null, null);
+        }
+
+        public UpdateRequest(int qty, LocalDateTime dueAt, int version, String lineCode) {
+            this(qty, dueAt, version, lineCode, null);
+        }
+    }
+
+    public record CancelRequest(
+            @NotBlank(message = "请填写客户确认取消的原因")
+            @Size(max = 500, message = "取消原因不能超过 500 个字符")
+            String reason,
+
+            @Min(value = 0, message = "订单版本不正确")
             int version
     ) {
     }

@@ -33,6 +33,13 @@
             el[id] = document.getElementById(id);
         });
 
+        const requestedType = new URLSearchParams(location.search).get('type');
+        if (requestedType && [...el.importType.options].some(option => option.value === requestedType)) {
+            state.type = requestedType;
+            el.importType.value = requestedType;
+            el.templateLink.href = `/api/imports/templates/${requestedType}`;
+        }
+
         el.importType.addEventListener('change', () => {
             state.type = el.importType.value;
             el.templateLink.href = `/api/imports/templates/${state.type}`;

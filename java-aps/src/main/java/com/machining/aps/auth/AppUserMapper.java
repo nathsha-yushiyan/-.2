@@ -32,8 +32,10 @@ public interface AppUserMapper {
     String findDataScope(@Param("id") long id);
 
     @Insert("""
-            INSERT INTO app_user (username, password_hash, display_name, role, person_code, active)
-            VALUES (#{username}, #{passwordHash}, #{displayName}, #{role}, #{personCode}, 1)
+            INSERT INTO app_user (username, password_hash, display_name, role, person_code,
+                                  data_scope, active)
+            VALUES (#{username}, #{passwordHash}, #{displayName}, #{role}, #{personCode},
+                    CASE WHEN #{role} = 'OPERATOR' THEN 'SELF' ELSE 'ALL' END, 1)
             """)
     int insert(@Param("username") String username,
                @Param("passwordHash") String passwordHash,
@@ -43,8 +45,9 @@ public interface AppUserMapper {
 
     @Insert("""
             INSERT INTO app_user (username, password_hash, display_name, role, person_code,
-                                  active, must_change_password)
-            VALUES (#{username}, #{passwordHash}, #{displayName}, #{role}, #{personCode}, 1,
+                                  data_scope, active, must_change_password)
+            VALUES (#{username}, #{passwordHash}, #{displayName}, #{role}, #{personCode},
+                    CASE WHEN #{role} = 'OPERATOR' THEN 'SELF' ELSE 'ALL' END, 1,
                     #{mustChangePassword})
             """)
     int insertWithFlag(@Param("username") String username,

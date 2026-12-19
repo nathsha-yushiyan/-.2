@@ -12,7 +12,11 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.test.context.support.WithAnonymousUser;
 import org.springframework.security.test.context.support.WithUserDetails;
 import org.springframework.test.context.ActiveProfiles;
@@ -44,6 +48,9 @@ class ReportApiIntegrationTest {
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private SqlSessionTemplate sqlSessionTemplate;
 
     @Autowired
     private OrderService orderService;
@@ -108,6 +115,57 @@ class ReportApiIntegrationTest {
                 .andExpect(jsonPath("$[0].completedQty").value(2))
                 .andExpect(jsonPath("$[1].seqNo").value(2))
                 .andExpect(jsonPath("$[?(@.seqNo == 3)]").isEmpty());
+    }
+
+    @Test
+    void operationLimitSkipsOrdersWithoutMatchesAndReappliesKeywordAndLineScope() throws Exception {
+        DetailView first = createOrder(2);
+        DetailView second = createOrder(2);
+        String marker = "CTE-" + UUID.randomUUID().toString().substring(0, 8);
+        jdbcTemplate.update("""
+                UPDATE sales_order
+                SET production_no = CONCAT(?, id),
+                    due_at = CASE id WHEN ? THEN ? ELSE ? END
+                WHERE id IN (?, ?)
+                """, marker + "-", first.id(), LocalDateTime.of(2026, 12, 21, 18, 0),
+                LocalDateTime.of(2026, 12, 22, 18, 0), first.id(), second.id());
+        jdbcTemplate.update("UPDATE order_operation SET status = 'COMPLETED' WHERE order_id = ?",
+                first.id());
+        String operationKeyword = "OPKEY-" + UUID.randomUUID().toString().substring(0, 8);
+        jdbcTemplate.update("UPDATE order_operation SET operation_name = ? WHERE order_id = ? AND seq_no = 2",
+                operationKeyword, second.id());
+
+        mockMvc.perform(get("/api/reports/operations")
+                        .param("keyword", marker)
+                        .param("limit", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].orderId").value(second.id()))
+                .andExpect(jsonPath("$[0].seqNo").value(1));
+
+        mockMvc.perform(get("/api/reports/operations")
+                        .param("keyword", marker)
+                        .param("includeCompleted", "true")
+                        .param("limit", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].orderId").value(first.id()))
+                .andExpect(jsonPath("$[0].seqNo").value(1));
+
+        mockMvc.perform(get("/api/reports/operations").param("keyword", operationKeyword))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].orderId").value(second.id()))
+                .andExpect(jsonPath("$[0].seqNo").value(2));
+
+        Long plannerId = jdbcTemplate.queryForObject(
+                "SELECT id FROM app_user WHERE username = 'planner'", Long.class);
+        jdbcTemplate.update("UPDATE app_user SET data_scope = 'LINE' WHERE id = ?", plannerId);
+        jdbcTemplate.update("DELETE FROM user_line_scope WHERE user_id = ?", plannerId);
+        sqlSessionTemplate.clearCache();
+        mockMvc.perform(get("/api/reports/operations").param("keyword", marker))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
     }
 
     @Test
@@ -551,10 +609,19 @@ class ReportApiIntegrationTest {
 
     private DetailView createOrder(int qty, String routeCode, String sizeCode) {
         String suffix = UUID.randomUUID().toString().substring(0, 8);
-        return orderService.create(new CreateRequest("IT-REPORT-" + suffix,
-                "IT-RP-" + suffix, "虚拟报工产品", qty,
-                LocalDateTime.of(2026, 12, 20, 18, 0), null,
-                sizeCode, routeCode, true, true));
+        Authentication previous = SecurityContextHolder.getContext().getAuthentication();
+        var admin = userDetailsService.loadUserByUsername("admin");
+        SecurityContextHolder.getContext().setAuthentication(
+                UsernamePasswordAuthenticationToken.authenticated(
+                        admin, null, admin.getAuthorities()));
+        try {
+            return orderService.create(new CreateRequest("IT-REPORT-" + suffix,
+                    "IT-RP-" + suffix, "虚拟报工产品", qty,
+                    LocalDateTime.of(2026, 12, 20, 18, 0), null,
+                    sizeCode, routeCode, true, true));
+        } finally {
+            SecurityContextHolder.getContext().setAuthentication(previous);
+        }
     }
 
     private void assertReportRejected(SubmitRequest request, String code) throws Exception {

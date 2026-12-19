@@ -7,6 +7,7 @@ import java.util.Set;
 
 public record ReadinessQuery(
         String keyword,
+        Long orderId,
         String lineCode,
         String status,
         String risk,

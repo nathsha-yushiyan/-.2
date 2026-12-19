@@ -4,14 +4,25 @@
     const DAY = 86400000;
     const state = {
         runs: [], detail: null, resources: null, resourceType: 'equipment',
-        range: 'all', serverNow: null, comparison: null, comparisonBase: null
+        range: 'all', lineFilter: 'all', orderLineById: new Map(),
+        serverNow: null, comparison: null, comparisonBase: null
     };
     const el = id => document.getElementById(id);
-    const canPlan = () => document.body.dataset.role !== 'OPERATOR';
+    const canEdit = () => Aps.hasPermission('schedule:edit');
+    const canPublish = () => Aps.hasPermission('schedule:publish');
+    const globalScopeAllowed = () => Aps.getUser()?.dataScope === 'ALL';
+    const scopeText = run => {
+        if (!run?.scopeFiltered) return '';
+        const scope = Aps.getUser()?.dataScope;
+        if (scope === 'SELF') return '仅本人任务';
+        if (scope === 'LINE_SELF') return '授权产线 + 本人任务';
+        return '仅授权产线';
+    };
     const taskById = new Map();
 
     async function init() {
         bindEvents();
+        await Aps.whenUserReady();
         try {
             state.resources = await Aps.api('/api/master/resources');
             state.serverNow = state.resources.loadedAt ? new Date(state.resources.loadedAt) : new Date();
@@ -27,6 +38,11 @@
             state.range = event.target.value;
             renderChart();
         });
+        el('lineFilter').addEventListener('change', event => {
+            state.lineFilter = event.target.value;
+            renderChart();
+            renderUnassigned();
+        });
         el('resourceTabs').addEventListener('click', event => {
             const button = event.target.closest('[data-resource]');
             if (!button) return;
@@ -36,6 +52,7 @@
             renderChart();
         });
         el('previewBtn').addEventListener('click', openPreview);
+        el('scenarioBtn').addEventListener('click', openScenario);
         el('compareBtn').addEventListener('click', openCompare);
         el('validationBtn').addEventListener('click', openValidation);
         el('csvBtn').addEventListener('click', () => {
@@ -78,6 +95,7 @@
         if (!runId) return;
         try {
             state.detail = await Aps.api(`/api/schedule/runs/${runId}`);
+            state.orderLineById = new Map((state.detail.orders || []).map(order => [order.orderId, order]));
             state.comparison = state.detail.comparison || null;
             state.comparisonBase = state.detail.run.parentRunId || null;
             if (updateUrl) {
@@ -93,12 +111,19 @@
 
     function renderNoRun() {
         el('runSummary').textContent = '尚无排产版本';
-        el('runSubbar').innerHTML = '<span class="run-subtext">生成第一版试排后可查看设备与人员任务。</span>';
+        const canCreate = canEdit() && globalScopeAllowed();
+        el('runSubbar').innerHTML = `<span class="run-subtext">${canCreate
+            ? '生成第一版试排后可查看设备与人员任务。'
+            : '当前账号只能查看授权范围内的已有版本；全厂试排仅允许全厂数据范围账号操作。'}</span>`;
         el('ganttChart').innerHTML = Aps.emptyState('还没有可显示的排产任务',
-            '<button class="btn primary" id="emptyPreviewBtn" type="button">生成第一版试排</button>');
+            canCreate ? '<button class="btn primary" id="emptyPreviewBtn" type="button">生成第一版试排</button>'
+                : '如需生成全厂试排，请联系具有全厂数据范围的计划员');
         el('emptyPreviewBtn')?.addEventListener('click', openPreview);
         el('unassignedCard').hidden = true;
         [el('compareBtn'), el('validationBtn'), el('csvBtn'), el('publishBtn'), el('baselineBtn')].forEach(button => button.disabled = true);
+        el('previewBtn').disabled = !canCreate;
+        el('previewBtn').title = canCreate ? '' : '全厂试排仅允许全厂数据范围账号操作';
+        updateScenarioAction(null);
     }
 
     function renderDetail() {
@@ -115,15 +140,19 @@
             } else {
                 validationPill = Aps.pill('排产校验通过', 'green');
             }
+        } else if (run.scopeFiltered) {
+            validationPill = Aps.pill('受限范围不返回全厂校验', 'gray');
         }
         el('runSubbar').innerHTML = `<div class="run-subbadges">
             ${Aps.runStatusPill(run.status)}
             ${validationPill}
             ${run.baseline ? Aps.pill('比较基线', 'purple') : ''}
             ${run.parentRunId ? Aps.pill(`父版本 #${run.parentRunId}`, 'blue') : ''}
+            ${run.scopeFiltered ? Aps.pill(`数据范围：${scopeText(run)}`, 'amber') : ''}
             <span class="run-subtext">任务 ${metrics.totalTasks ?? state.detail.tasks.length} 道 · 替代 ${metrics.altTasks ?? 0} 道 · 延期 ${metrics.late ?? 0} 单 · 总排产 ${Aps.fmtHours(metrics.totalScheduledMinutes)}</span>
         </div>`;
         updateRunActions();
+        populateLineFilter();
         renderChart();
         renderUnassigned();
         renderComparison();
@@ -132,16 +161,27 @@
     function updateRunActions() {
         if (!state.detail) return;
         const run = state.detail.run;
+        const globalWriteAllowed = globalScopeAllowed() && !run.scopeFiltered;
         el('compareBtn').disabled = state.runs.length < 2;
         el('validationBtn').disabled = false;
         el('csvBtn').disabled = false;
-        const blockedByValidation = state.detail.validation?.errorCount > 0;
-        el('publishBtn').hidden = !canPlan() || run.status !== 'DRAFT';
+        el('previewBtn').disabled = !globalWriteAllowed;
+        el('previewBtn').title = globalWriteAllowed ? '' : '全厂试排仅允许全厂数据范围账号操作';
+        updateScenarioAction(run);
+        const validationMissing = globalWriteAllowed && !state.detail.validation;
+        const blockedByValidation = validationMissing || state.detail.validation?.errorCount > 0;
+        const validationTitle = validationMissing
+            ? '历史版本没有校验快照，请重新试排后再发布'
+            : (state.detail.validation?.errorCount > 0 ? '请先处理排产校验中的硬冲突' : '');
+        el('publishBtn').hidden = !canPublish() || run.status !== 'DRAFT' || !globalWriteAllowed;
         el('publishBtn').disabled = blockedByValidation;
-        el('publishBtn').title = blockedByValidation ? '请先处理排产校验中的硬冲突' : '';
-        el('baselineBtn').hidden = !canPlan();
+        el('publishBtn').title = !globalWriteAllowed
+            ? '发布全厂版本仅允许全厂数据范围账号操作'
+            : validationTitle;
+        el('baselineBtn').hidden = !canEdit() || !globalWriteAllowed;
         el('baselineBtn').disabled = run.baseline;
         el('baselineBtn').textContent = run.baseline ? '当前已是基线' : '设为基线';
+        el('baselineBtn').title = globalWriteAllowed ? '' : '设置全厂基线仅允许全厂数据范围账号操作';
     }
 
     function resourceName(code, type) {
@@ -150,10 +190,68 @@
         return list.find(item => item.code === code)?.name || '';
     }
 
+    function lineInfo(orderId) {
+        const outcome = state.orderLineById.get(orderId);
+        const code = outcome?.lineCode || '';
+        const line = (state.resources?.lines || []).find(item => item.code === code);
+        return {
+            key: code || '__unrecorded__',
+            code,
+            name: code ? (line?.shortName || line?.name || code) : '未记录产线',
+            fullName: code ? (line?.name || code) : '旧版本未保存产线，当前订单也未匹配到产线',
+            color: /^#[0-9a-fA-F]{6}$/.test(line?.color || '') ? line.color : '#64748b',
+            source: outcome?.lineSource || (code ? 'PLAN_SNAPSHOT' : 'UNRECORDED')
+        };
+    }
+
+    function taskMatchesLine(task) {
+        return state.lineFilter === 'all' || lineInfo(task.orderId).key === state.lineFilter;
+    }
+
+    function populateLineFilter() {
+        const select = el('lineFilter');
+        if (!select) return;
+        const lines = state.resources?.lines || [];
+        const byCode = new Map(lines.map(line => [line.code, line]));
+        const codes = new Set();
+        for (const outcome of state.detail.orders || []) {
+            if (outcome.lineCode) codes.add(outcome.lineCode);
+        }
+        for (const task of state.detail.tasks || []) {
+            const code = lineInfo(task.orderId).code;
+            if (code) codes.add(code);
+        }
+        const ordered = [
+            ...lines.filter(line => codes.has(line.code)).map(line => line.code),
+            ...[...codes].filter(code => !byCode.has(code)).sort((a, b) => a.localeCompare(b))
+        ];
+        const hasUnrecorded = (state.detail.orders || []).some(order => !order.lineCode)
+            || (state.detail.tasks || []).some(task => !lineInfo(task.orderId).code);
+        const options = [`<option value="all">全部产线（${state.detail.orders?.length || 0} 单）</option>`];
+        options.push(...ordered.map(code => {
+            const line = byCode.get(code);
+            const name = line?.shortName || line?.name || code;
+            return `<option value="${Aps.esc(code)}">${Aps.esc(name)} · ${Aps.esc(code)}</option>`;
+        }));
+        if (hasUnrecorded) {
+            options.push('<option value="__unrecorded__">未记录产线 / 待核对</option>');
+        }
+        if (state.lineFilter !== 'all'
+            && state.lineFilter !== '__unrecorded__'
+            && !ordered.includes(state.lineFilter)) {
+            state.lineFilter = 'all';
+        }
+        if (state.lineFilter === '__unrecorded__' && !hasUnrecorded) state.lineFilter = 'all';
+        select.innerHTML = options.join('');
+        select.value = state.lineFilter;
+    }
+
     function renderChart() {
         if (!state.detail) return;
-        const tasks = state.detail.tasks.filter(task => !task.unassigned && task.startAt && task.endAt);
-        const unassigned = state.detail.tasks.filter(task => task.unassigned || !task.startAt || !task.endAt);
+        const tasks = state.detail.tasks.filter(task => !task.unassigned && task.startAt && task.endAt
+            && taskMatchesLine(task));
+        const unassigned = state.detail.tasks.filter(task => (task.unassigned || !task.startAt || !task.endAt)
+            && taskMatchesLine(task));
         const now = state.serverNow instanceof Date && !Number.isNaN(state.serverNow) ? state.serverNow : new Date();
         let base;
         let end;
@@ -180,25 +278,51 @@
         const resources = state.resourceType === 'equipment'
             ? (state.resources?.equipment || [])
             : (state.resources?.people || []);
-        resources.forEach(resource => {
-            groups.set(resource.code, {
-                code: resource.code,
-                name: resource.name,
-                meta: state.resourceType === 'equipment'
-                    ? [resource.machineGroup, resource.spec].filter(Boolean).join(' · ')
-                    : `${(resource.equipmentCodes || []).length} 项设备资格`,
-                tasks: []
-            });
-        });
+        const resourceRank = new Map(resources.map((resource, index) => [resource.code, index]));
+        const lineRank = new Map((state.resources?.lines || []).map((line, index) => [line.code, index]));
+        const lineStats = new Map();
         visible.forEach(task => {
+            const line = lineInfo(task.orderId);
             const code = state.resourceType === 'equipment' ? task.equipmentCode : task.personCode;
-            const key = code || 'UNASSIGNED';
+            const resourceKey = code || 'UNASSIGNED';
+            const key = `${line.key}\u0000${resourceKey}`;
             if (!groups.has(key)) {
-                groups.set(key, {code, name: resourceName(code, state.resourceType) || (code ? code : '未分配'), meta: code ? '' : '缺少可用资源', tasks: []});
+                const resource = resources.find(item => item.code === code);
+                groups.set(key, {
+                    key,
+                    line,
+                    code,
+                    name: resource?.name || resourceName(code, state.resourceType) || (code ? code : '未分配'),
+                    meta: resource
+                        ? (state.resourceType === 'equipment'
+                            ? [resource.machineGroup, resource.spec].filter(Boolean).join(' · ')
+                            : `${(resource.equipmentCodes || []).length} 项设备资格`)
+                        : (code ? '' : '缺少可用资源'),
+                    tasks: []
+                });
             }
             groups.get(key).tasks.push(task);
+            const stat = lineStats.get(line.key) || {count: 0, legacy: false};
+            stat.count += 1;
+            lineStats.set(line.key, stat);
         });
-        const activeGroups = [...groups.values()].filter(group => group.tasks.length);
+        for (const order of state.detail.orders || []) {
+            if (order.lineSource !== 'CURRENT_ORDER' || !order.lineCode) continue;
+            const key = order.lineCode;
+            if (lineStats.has(key)) lineStats.get(key).legacy = true;
+        }
+        const activeGroups = [...groups.values()]
+            .filter(group => group.tasks.length)
+            .sort((a, b) => {
+                const lineA = lineRank.has(a.line.code) ? lineRank.get(a.line.code) : Number.MAX_SAFE_INTEGER;
+                const lineB = lineRank.has(b.line.code) ? lineRank.get(b.line.code) : Number.MAX_SAFE_INTEGER;
+                if (lineA !== lineB) return lineA - lineB;
+                if (a.line.code !== b.line.code) return a.line.code.localeCompare(b.line.code);
+                const resourceA = resourceRank.has(a.code) ? resourceRank.get(a.code) : Number.MAX_SAFE_INTEGER;
+                const resourceB = resourceRank.has(b.code) ? resourceRank.get(b.code) : Number.MAX_SAFE_INTEGER;
+                if (resourceA !== resourceB) return resourceA - resourceB;
+                return String(a.code || '').localeCompare(String(b.code || ''));
+            });
         if (!activeGroups.length) {
             el('ganttChart').innerHTML = Aps.emptyState('所选日期范围内没有任务',
                 state.range !== 'all' ? '<button class="btn small" id="showAllRangeBtn" type="button">查看全部日期</button>' : '可切换人员视图或生成新的试排');
@@ -220,7 +344,29 @@
                 ${days.map(day => `<div class="gantt-day"><div class="gantt-date">${day.getMonth() + 1}/${day.getDate()}</div><div class="gantt-week">${weekday(day)}</div></div>`).join('')}
             </div>
         </div>`;
+        const lineResourceCounts = new Map();
+        activeGroups.forEach(group => {
+            lineResourceCounts.set(group.line.key, (lineResourceCounts.get(group.line.key) || 0) + 1);
+        });
+        let currentLineKey = null;
         const rows = activeGroups.map(group => {
+            let lineBand = '';
+            if (group.line.key !== currentLineKey) {
+                currentLineKey = group.line.key;
+                const stat = lineStats.get(group.line.key) || {count: 0, legacy: false};
+                const sourceTitle = stat.legacy
+                    ? '此版本生成时未保存产线，当前按销售订单产线兼容显示，不代表历史排产快照。'
+                    : group.line.fullName;
+                lineBand = `<div class="gantt-line-band" style="--line-color:${group.line.color};background:${group.line.color}14">
+                    <div class="gantt-line-label" title="${Aps.esc(sourceTitle)}">
+                        <span class="line-band-mark" style="background:${group.line.color}"></span>
+                        <div class="line-band-text"><strong>${Aps.esc(group.line.name)}</strong>
+                        <span>${group.line.code ? `${Aps.esc(group.line.code)} · ` : ''}${stat.count} 道工序 · ${lineResourceCounts.get(group.line.key)} 个资源行</span></div>
+                        ${stat.legacy ? '<span class="line-legacy-tag">旧版按当前订单归属</span>' : ''}
+                    </div>
+                    <div class="gantt-line-track" style="width:${totalWidth}px"><span>订单产线分区</span></div>
+                </div>`;
+            }
             const bars = group.tasks.map(task => {
                 const start = parseTime(task.startAt);
                 const finish = parseTime(task.endAt);
@@ -236,8 +382,8 @@
                     ${Aps.esc(label)}${width > 150 ? `<small>${Aps.fmtTime(task.startAt)}–${Aps.fmtTime(task.endAt)}</small>` : ''}
                 </button>`;
             }).join('');
-            return `<div class="gantt-row">
-                <div class="gantt-label"><span class="machine-dot"></span><div class="resource-label-text">
+            return `${lineBand}<div class="gantt-row line-resource-row" style="--line-color:${group.line.color}">
+                <div class="gantt-label"><span class="machine-dot" style="background:${group.line.color}"></span><div class="resource-label-text">
                     <div class="machine-name">${Aps.esc(group.code || '未分配')} · ${Aps.esc(group.name)}</div>
                     <div class="machine-meta">${Aps.esc(group.meta || '—')}</div></div></div>
                 <div class="gantt-track" style="width:${totalWidth}px;background-size:${dayWidth}px 100%">
@@ -247,11 +393,16 @@
             </div>`;
         }).join('');
         el('ganttChart').innerHTML = `<div class="gantt" style="--label-w:190px">${head}${rows}</div>`;
-        el('ganttNote').textContent = `显示 ${activeGroups.length} 个有任务的${state.resourceType === 'equipment' ? '设备' : '人员'}，共 ${visible.length} 道已安排工序；未分配 ${unassigned.length} 道。任务条可点击查看详情。`;
+        const lineCount = new Set(activeGroups.map(group => group.line.key)).size;
+        const legacyOrders = (state.detail.orders || []).filter(order => order.lineSource === 'CURRENT_ORDER').length;
+        el('ganttNote').textContent = `显示 ${lineCount} 个产线分区、${activeGroups.length} 个资源行、${visible.length} 道已安排工序；当前筛选下未分配 ${unassigned.length} 道。`
+            + (legacyOrders ? ` 旧版本中 ${legacyOrders} 个订单按当前销售订单产线回填，并非历史快照。` : '')
+            + ' 任务条可点击查看详情。';
     }
 
     function renderUnassigned() {
-        const tasks = state.detail.tasks.filter(task => task.unassigned || !task.startAt || !task.endAt);
+        const tasks = state.detail.tasks.filter(task => (task.unassigned || !task.startAt || !task.endAt)
+            && taskMatchesLine(task));
         el('unassignedCard').hidden = !tasks.length;
         el('unassignedBody').innerHTML = tasks.map(task => `<tr>
             <td class="order-number">${Aps.esc(task.orderKey)}</td>
@@ -267,14 +418,50 @@
         const comparison = state.comparison;
         el('comparisonCard').hidden = !comparison;
         if (!comparison) return;
-        el('comparisonSub').textContent = state.comparisonBase
+        el('comparisonSub').textContent = (state.comparisonBase
             ? `当前版本 #${state.detail.run.id} 相对 #${state.comparisonBase}；只显示任务和订单结果差异。`
-            : `当前版本 #${state.detail.run.id} 的比较结果。`;
+            : `当前版本 #${state.detail.run.id} 的比较结果。`)
+            + (comparison.scopeFiltered ? ' 当前仅统计双方均可见且属于当前数据范围的任务和订单。' : '');
         el('comparisonBody').innerHTML = ScheduleUi.comparisonSummary(comparison);
     }
 
+    function updateScenarioAction(run) {
+        const allowed = canEdit() && globalScopeAllowed() && !run?.scopeFiltered;
+        const button = el('scenarioBtn');
+        if (!button) return;
+        button.disabled = !allowed;
+        button.title = allowed ? '在内存中调整订单或资源假设，试算后查看延期与变化；不会创建正式版本'
+            : '全厂自动试算仅允许具有排产编辑权限的全厂数据范围账号操作';
+    }
+
+    function openScenario() {
+        if (!canEdit()) {
+            Aps.toast('当前账号没有试排权限', 'warn');
+            return;
+        }
+        if (!globalScopeAllowed() || state.detail?.run.scopeFiltered) {
+            Aps.toast('全厂自动试算仅允许全厂数据范围账号操作', 'warn');
+            return;
+        }
+        ScheduleScenario.open({
+            parentOptions: state.runs,
+            selectedParentRunId: Number(el('runSelect').value) || null,
+            onFormalPreview: openPreview
+        });
+    }
+
     function openPreview() {
+        if (!canEdit()) {
+            Aps.toast('当前账号没有试排权限', 'warn');
+            return;
+        }
+        if (!globalScopeAllowed()) {
+            Aps.toast('试排会生成全厂计划，仅允许全厂数据范围的账号操作', 'warn');
+            return;
+        }
         ScheduleUi.openPreviewDialog({
+            parentOptions: state.runs,
+            selectedParentRunId: state.detail?.run.id || null,
             onCreated: async detail => {
                 if (!state.runs.some(run => run.id === detail.run.id)) state.runs.unshift(detail.run);
                 await loadRuns();
@@ -355,8 +542,11 @@
         const validation = state.detail.validation;
         let body;
         if (!validation) {
-            body = Aps.emptyState('该历史版本没有保存校验快照',
-                '新试排会在生成时保存工序、设备、人员、资格、班次和停机请假的校验结果；历史版本保持原样，不按后来的主数据重新判定。');
+            body = state.detail.run.scopeFiltered
+                ? Aps.emptyState('当前数据范围不返回全厂校验报告',
+                    '校验报告包含全厂订单、资源和冲突信息。发布权限和完整报告仅对全厂数据范围账号开放；当前账号仍可查看授权范围内的任务。')
+                : Aps.emptyState('该历史版本没有保存校验快照',
+                    '新试排会在生成时保存工序、设备、人员、资格、班次、停机请假、多批次流转和外协的校验结果；历史版本保持原样，不按后来的主数据重新判定。请重新试排后再发布。');
         } else {
             const issues = validation.issues || [];
             const visible = issues.slice(0, 200);

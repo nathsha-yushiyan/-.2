@@ -8,6 +8,7 @@
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23ff6900'/%3E%3Cpath d='M8 22V10l8 7 8-7v12' fill='none' stroke='white' stroke-width='2.5' stroke-linejoin='round'/%3E%3C/svg%3E">
     <link rel="stylesheet" href="/styles.css">
     <link rel="stylesheet" href="/schedule.css">
+<link rel="stylesheet" href="/readability.css">
 </head>
 <body data-page="gantt">
 <div class="app">
@@ -20,10 +21,11 @@
     <main class="main">
         <header class="topbar">
             <div><h1 class="page-title">排产甘特图</h1>
-                <p class="page-sub">查看每道工序的设备、人员和起止时间；点击任务可查看工序快照与资源方式。</p></div>
+                <p class="page-sub">点击任务查看版本快照、当前批次/订单锁状态与审计原因；重新试排时可显式选择连续性基准。</p></div>
             <div class="top-actions">
                 <a class="btn" href="/exceptions.html"><svg class="icon"><use href="#i-scenario"/></svg><span>异常登记</span></a>
-                <button class="btn primary" id="previewBtn" type="button" data-roles="ADMIN,PLANNER"><svg class="icon"><use href="#i-play"/></svg><span>重新试排</span></button>
+                <button class="btn" id="scenarioBtn" type="button" data-permission="schedule:edit"><svg class="icon"><use href="#i-scenario"/></svg><span>自动试算</span></button>
+                <button class="btn primary" id="previewBtn" type="button" data-permission="schedule:edit"><svg class="icon"><use href="#i-play"/></svg><span>重新试排</span></button>
             </div>
         </header>
 
@@ -40,6 +42,9 @@
                             <button class="filter-tab active" data-resource="equipment" type="button">设备</button>
                             <button class="filter-tab" data-resource="person" type="button">人员</button>
                         </div>
+                        <select class="select small-select" id="lineFilter" aria-label="按订单产线筛选">
+                            <option value="all">全部产线</option>
+                        </select>
                         <select class="select small-select" id="rangeSelect" aria-label="日期范围">
                             <option value="all">全部日期</option>
                             <option value="3">未来 3 天</option>
@@ -50,17 +55,17 @@
                         <button class="btn small" id="compareBtn" type="button"><svg class="icon"><use href="#i-compare"/></svg>版本对比</button>
                         <button class="btn small" id="validationBtn" type="button">排产校验</button>
                         <button class="btn small" id="csvBtn" type="button"><svg class="icon"><use href="#i-download"/></svg>导出 CSV</button>
-                        <button class="btn small" id="baselineBtn" type="button" data-roles="ADMIN,PLANNER">设为基线</button>
-                        <button class="btn small primary" id="publishBtn" type="button" data-roles="ADMIN,PLANNER">发布</button>
+                        <button class="btn small" id="baselineBtn" type="button" data-permission="schedule:edit">设为基线</button>
+                        <button class="btn small primary" id="publishBtn" type="button" data-permission="schedule:publish">发布</button>
                     </div>
                 </div>
                 <div class="run-subbar" id="runSubbar"></div>
                 <div class="legend gantt-legend">
-                    <span><i style="background:#ff7a1a"></i>铣削 / 加工中心</span>
-                    <span><i style="background:#4ea8ff"></i>车削</span>
-                    <span><i style="background:#b18cff"></i>钳 / 检验 / 其他</span>
-                    <span><i style="background:#2ee08a"></i>跨组替代</span>
-                    <span class="legend-tip">横向滚动可查看完整日期；左侧资源名保持固定。</span>
+                    <span><i style="background:#b45309"></i>铣削 / 加工中心</span>
+                    <span><i style="background:#1d4ed8"></i>车削</span>
+                    <span><i style="background:#6d28d9"></i>钳 / 检验 / 其他</span>
+                    <span><i style="background:#15803d"></i>跨组替代</span>
+                    <span class="legend-tip">按订单产线分区；共享资源可在不同产线分别显示。横向滚动查看日期，左侧名称固定。</span>
                 </div>
                 <div class="gantt-scroll" id="ganttScroll">
                     <div id="ganttChart"><div class="empty">正在绘制甘特图…</div></div>
@@ -91,6 +96,7 @@
 <div id="toastWrap" class="toast-wrap" aria-live="polite"></div>
 <script src="/common.js" defer></script>
 <script src="/schedule-common.js" defer></script>
+<script src="/schedule-scenario.js" defer></script>
 <script src="/gantt.js" defer></script>
 </body>
 </html>

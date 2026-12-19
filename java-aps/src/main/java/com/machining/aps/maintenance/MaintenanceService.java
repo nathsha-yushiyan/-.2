@@ -104,6 +104,7 @@ public class MaintenanceService {
     public PlanView update(long id, PlanRequest request) {
         AppUserDetails user = lineAccess.requireUser();
         PlanRow existing = requireRow(id);
+        assertEquipmentAccessible(user, existing.equipmentCode());
         String equipmentCode = request.equipmentCode().trim();
         assertEquipmentAccessible(user, equipmentCode);
         String title = validateTitle(request.title());

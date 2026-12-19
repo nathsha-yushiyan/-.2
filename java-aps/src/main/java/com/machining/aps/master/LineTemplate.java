@@ -5,6 +5,7 @@ public record LineTemplate(
         String name,
         String shortName,
         String description,
-        String color
+        String color,
+        boolean active
 ) {
 }

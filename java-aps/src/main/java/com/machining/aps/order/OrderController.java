@@ -23,9 +23,12 @@ import org.springframework.web.bind.annotation.RestController;
 @PreAuthorize("hasAuthority('PERM_order:view')")
 public class OrderController {
     private final OrderService orderService;
+    private final OverdueReviewService overdueReviewService;
 
-    public OrderController(OrderService orderService) {
+    public OrderController(OrderService orderService,
+                           OverdueReviewService overdueReviewService) {
         this.orderService = orderService;
+        this.overdueReviewService = overdueReviewService;
     }
 
     @GetMapping
@@ -52,6 +55,29 @@ public class OrderController {
             @Valid @RequestBody UpdateRequest request
     ) {
         return orderService.updateDeliveryAndQty(id, request);
+    }
+
+    @GetMapping("/{id}/overdue-review")
+    public OverdueDtos.ReviewView overdueReview(@PathVariable long id) {
+        return overdueReviewService.view(id);
+    }
+
+    @PostMapping("/{id}/overdue-reviews")
+    @PreAuthorize("hasAuthority('PERM_order:edit')")
+    public OverdueDtos.ReviewView recordOverdueReview(
+            @PathVariable long id,
+            @Valid @RequestBody OverdueDtos.ReviewRequest request
+    ) {
+        return overdueReviewService.record(id, request);
+    }
+
+    @PostMapping("/{id}/cancel")
+    @PreAuthorize("hasAuthority('PERM_order:edit')")
+    public DetailView cancel(
+            @PathVariable long id,
+            @Valid @RequestBody OrderDtos.CancelRequest request
+    ) {
+        return orderService.cancel(id, request);
     }
 
     /** #22 计划员临时调整订单工序的指定机台（排产硬约束、留审计，不回写工艺模板）。 */

@@ -51,9 +51,9 @@ public class SecurityConfig {
                         .sessionCreationPolicy(SessionCreationPolicy.IF_REQUIRED))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/login.html", "/login.js", "/login.css", "/styles.css",
-                                "/common.js", "/schedule-common.js", "/schedule.css",
+                                "/readability.css", "/common.js", "/schedule-common.js", "/schedule.css",
                                 "/favicon.ico", "/robots.txt").permitAll()
-                        .requestMatchers("/api/auth/login", "/api/auth/csrf").permitAll()
+                        .requestMatchers("/api/auth/login", "/api/auth/csrf", "/api/auth/demo-accounts").permitAll()
                         .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
                         // 路径层只做粗粒度：API 一律要求登录。
                         // 细粒度权限（查看/维护/停用可见性等）统一由控制器上的
@@ -80,7 +80,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/outsourcing.html")
                         .hasAuthority("PERM_outsourcing:view")
                         .requestMatchers(HttpMethod.GET, "/approvals.html")
-                        .hasAnyAuthority("PERM_plan:submit", "PERM_plan:approve", "PERM_plan:sign")
+                        .hasAnyAuthority("PERM_plan:submit", "PERM_plan:approve",
+                                "PERM_plan:sign", "PERM_schedule:publish")
                         .requestMatchers(HttpMethod.GET, "/workflow.html")
                         .hasAnyAuthority("PERM_order:view", "PERM_order:edit",
                                 "PERM_exception:view", "PERM_exception:edit", "PERM_process:edit",

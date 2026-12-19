@@ -101,6 +101,31 @@ class UserAdminIntegrationTest {
     }
 
     @Test
+    void baseAccountInsertsUseRoleSafeDataScopeDefaults() {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        String planner = "scope_planner_" + suffix;
+        String operator = "scope_operator_" + suffix;
+        String trialPlanner = "scope_trial_planner_" + suffix;
+        String trialOperator = "scope_trial_operator_" + suffix;
+
+        userMapper.insert(planner, "unused", "虚拟计划员", "PLANNER", null);
+        userMapper.insert(operator, "unused", "虚拟操作员", "OPERATOR", "P01");
+        userMapper.insertWithFlag(trialPlanner, "unused", "虚拟体验计划员",
+                "PLANNER", null, true);
+        userMapper.insertWithFlag(trialOperator, "unused", "虚拟体验操作员",
+                "OPERATOR", "P01", true);
+
+        assertThat(jdbcTemplate.queryForObject("SELECT data_scope FROM app_user WHERE username = ?",
+                String.class, planner)).isEqualTo("ALL");
+        assertThat(jdbcTemplate.queryForObject("SELECT data_scope FROM app_user WHERE username = ?",
+                String.class, operator)).isEqualTo("SELF");
+        assertThat(jdbcTemplate.queryForObject("SELECT data_scope FROM app_user WHERE username = ?",
+                String.class, trialPlanner)).isEqualTo("ALL");
+        assertThat(jdbcTemplate.queryForObject("SELECT data_scope FROM app_user WHERE username = ?",
+                String.class, trialOperator)).isEqualTo("SELF");
+    }
+
+    @Test
     void operatorMustBeBoundAndUsernameMustBeUnique() throws Exception {
         CreateUserRequest unbound = new CreateUserRequest("op_unbound", "未绑定操作员",
                 "OPERATOR", null, "Initial@123");

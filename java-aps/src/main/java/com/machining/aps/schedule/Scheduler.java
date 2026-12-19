@@ -7,6 +7,7 @@ import com.machining.aps.schedule.ScheduleModels.OrderImpact;
 import com.machining.aps.schedule.ScheduleModels.OrderResult;
 import com.machining.aps.schedule.ScheduleModels.Operation;
 import com.machining.aps.schedule.ScheduleModels.Person;
+import com.machining.aps.schedule.ScheduleModels.PreviousTask;
 import com.machining.aps.schedule.ScheduleModels.ResourceInterval;
 import com.machining.aps.schedule.ScheduleModels.ScheduleInput;
 import com.machining.aps.schedule.ScheduleModels.ScheduleResult;
@@ -61,6 +62,11 @@ public final class Scheduler {
         sortedOrders.sort(orderComparator(input.options().priorityPolicy()));
         List<ScheduledTask> tasks = new ArrayList<>();
         String[] machineLastFamily = new String[machines.size()];
+        ResourceState resources = new ResourceState(machines, people, calendar,
+                machineBusy, personBusy, machineBlocked, personBlocked,
+                input.allowedGroups(), slot, input.changeoverEnabled(),
+                input.changeoverMinutes(), machineLastFamily);
+        PlanMemory planMemory = PlanMemory.prepare(input, sortedOrders, resources, now);
 
         for (Order order : sortedOrders) {
             List<Operation> operations = order.operations();
@@ -103,13 +109,49 @@ public final class Scheduler {
                     continue;
                 }
 
-                ResourceState resources = new ResourceState(machines, people, calendar,
-                        machineBusy, personBusy, machineBlocked, personBlocked,
-                        input.allowedGroups(), slot, input.changeoverEnabled(),
-                        input.changeoverMinutes(), machineLastFamily);
                 int remainingQty = Math.max(0, operation.plannedQty() - operation.completedQty());
+                OperationKey operationKey = new OperationKey(order.id(), order.lotId(), opIndex);
+                List<FrozenSegment> frozenSegments = planMemory.frozenSegments(operationKey);
+                if (!frozenSegments.isEmpty()) {
+                    long operationEnd = earliest;
+                    for (FrozenSegment segment : frozenSegments) {
+                        PreviousTask previous = segment.previous();
+                        if (earliest > minute(previous.startAt())) {
+                            throw new FrozenPlanConflictException("订单 " + order.orderKey()
+                                    + " 工序 " + opIndex + " 的前序或准备工作在冻结开始时间之后完成");
+                        }
+                        CandidateChoice frozenChoice = scheduleFrozen(resources, operation, order,
+                                previous.allocatedQty() > 0
+                                        ? previous.allocatedQty() : remainingQty,
+                                previous, segment.reservation());
+                        Candidate frozen = frozenChoice.candidate();
+                        markFamily(resources, operation, frozen.machineIndex());
+                        LocalDateTime frozenStart = time(calendar.times[frozen.startIndex()]);
+                        LocalDateTime frozenEnd = time(calendar.times[frozen.endIndex()] + slot);
+                        operationEnd = Math.max(operationEnd, minute(frozenEnd));
+                        tasks.add(new ScheduledTask(order.id(), order.orderKey(), opIndex,
+                                operation.name(), operation.group(),
+                                machines.get(frozen.machineIndex()).code(),
+                                people.get(frozen.personIndex()).code(), frozenStart, frozenEnd,
+                                frozenChoice.slotCount() * slot, frozenChoice.durationMinutes(),
+                                remainingQty, operation.setupMinutes(), operation.unitMinutes(),
+                                frozen.preferred(), !frozen.preferred(), false, true,
+                                order.lotId(), order.lotNo(), previous.splitNo(),
+                                previous.allocatedQty() > 0
+                                        ? previous.allocatedQty() : remainingQty,
+                                order.routeCode(), true));
+                    }
+                    earliest = operationEnd + operation.waitMinutes();
+                    continue;
+                }
+
                 CandidateChoice fullChoice = findCandidate(resources, operation, order, remainingQty,
                         earliest, operationDeadline, Set.of());
+                PreviousTask previous = planMemory.single(operationKey);
+                if (input.options().minChangePreference() && previous != null) {
+                    fullChoice = preferPrevious(resources, operation, order, remainingQty,
+                            earliest, operationDeadline, previous, fullChoice);
+                }
                 Candidate chosen = fullChoice == null ? null : fullChoice.candidate();
                 if (fullChoice != null) {
                     duration = fullChoice.durationMinutes();
@@ -191,20 +233,29 @@ public final class Scheduler {
         int changed = 0;
         int machineChanges = 0;
         int startChanges = 0;
+        int personChanges = 0;
+        int frozenConflicts = 0;
         for (ScheduledTask task : current.tasks()) {
             ScheduledTask before = baseMap.get(taskKey(task));
             if (before == null) {
                 continue;
             }
-            if (!Objects.equals(before.startAt(), task.startAt())
+            boolean taskChanged = !Objects.equals(before.startAt(), task.startAt())
                     || !Objects.equals(before.machineCode(), task.machineCode())
-                    || !Objects.equals(before.personCode(), task.personCode())) {
+                    || !Objects.equals(before.personCode(), task.personCode());
+            if (taskChanged) {
                 changed++;
+                if (before.frozen()) {
+                    frozenConflicts++;
+                }
                 if (!Objects.equals(before.machineCode(), task.machineCode())) {
                     machineChanges++;
                 }
                 if (!Objects.equals(before.startAt(), task.startAt())) {
                     startChanges++;
+                }
+                if (!Objects.equals(before.personCode(), task.personCode())) {
+                    personChanges++;
                 }
             }
         }
@@ -227,7 +278,8 @@ public final class Scheduler {
         }
         impacts.sort(Comparator.comparingLong((OrderImpact impact) ->
                 -Math.abs(impact.deltaMinutes() == null ? 0 : impact.deltaMinutes())));
-        return new Comparison(changed, machineChanges, startChanges, impacts);
+        return new Comparison(changed, machineChanges, startChanges, personChanges,
+                impacts, frozenConflicts);
     }
 
     public static long minute(LocalDateTime value) {
@@ -301,9 +353,6 @@ public final class Scheduler {
         List<Machine> machines = resources.machines();
         List<Person> people = resources.people();
         SlotCalendar calendar = resources.calendar();
-        List<String> allowedGroups = resources.allowedGroups()
-                .getOrDefault(operation.group(), List.of(operation.group()));
-        int orderSizeRank = sizeRank(order.sizeCode());
         Candidate bestPreferred = null;
         Candidate bestAny = null;
 
@@ -312,24 +361,7 @@ public final class Scheduler {
                 continue;
             }
             Machine machine = machines.get(mi);
-            if (!allowedGroups.contains(machine.group())) {
-                continue;
-            }
-            if (!"qc".equals(machine.group()) && !machine.lineCodes().contains(order.lineCode())) {
-                continue;
-            }
-            if (sizeRank(machine.maxSize()) < orderSizeRank) {
-                continue;
-            }
-            if (operation.designatedEquipmentCode() != null
-                    && !Objects.equals(operation.designatedEquipmentCode(), machine.code())) {
-                continue;
-            }
-            if (machine.precisionLevel() < operation.minPrecisionLevel()) {
-                continue;
-            }
-            if ((operation.started() || operation.locked()) && operation.fixedEquipmentCode() != null
-                    && !Objects.equals(operation.fixedEquipmentCode(), machine.code())) {
+            if (!machineAllowed(resources, operation, order, mi)) {
                 continue;
             }
 
@@ -338,11 +370,7 @@ public final class Scheduler {
                     resources, operation, mi, machineDuration);
             for (int pi = 0; pi < people.size(); pi++) {
                 Person person = people.get(pi);
-                if (!person.qualifiedEquipmentCodes().contains(machine.code())) {
-                    continue;
-                }
-                if ((operation.started() || operation.locked()) && operation.fixedPersonCode() != null
-                        && !Objects.equals(operation.fixedPersonCode(), person.code())) {
+                if (!personAllowed(operation, person, machine)) {
                     continue;
                 }
                 Candidate candidate = calendar.find(
@@ -381,6 +409,162 @@ public final class Scheduler {
         int slotCount = machineWindowSlots(
                 resources, operation, chosen.machineIndex(), duration);
         return new CandidateChoice(chosen, duration, slotCount);
+    }
+
+    private static boolean machineAllowed(ResourceState resources, Operation operation,
+                                          Order order, int machineIndex) {
+        Machine machine = resources.machines().get(machineIndex);
+        List<String> allowedGroups = resources.allowedGroups()
+                .getOrDefault(operation.group(), List.of(operation.group()));
+        if (!allowedGroups.contains(machine.group())) {
+            return false;
+        }
+        if (!"qc".equals(machine.group()) && !machine.lineCodes().contains(order.lineCode())) {
+            return false;
+        }
+        if (sizeRank(machine.maxSize()) < sizeRank(order.sizeCode())) {
+            return false;
+        }
+        if (operation.designatedEquipmentCode() != null
+                && !Objects.equals(operation.designatedEquipmentCode(), machine.code())) {
+            return false;
+        }
+        if (machine.precisionLevel() < operation.minPrecisionLevel()) {
+            return false;
+        }
+        return !(operation.started() || operation.locked())
+                || operation.fixedEquipmentCode() == null
+                || Objects.equals(operation.fixedEquipmentCode(), machine.code());
+    }
+
+    private static boolean personAllowed(Operation operation, Person person, Machine machine) {
+        if (!person.qualifiedEquipmentCodes().contains(machine.code())) {
+            return false;
+        }
+        return !(operation.started() || operation.locked())
+                || operation.fixedPersonCode() == null
+                || Objects.equals(operation.fixedPersonCode(), person.code());
+    }
+
+    private static CandidateChoice preferPrevious(
+            ResourceState resources, Operation operation, Order order, int qty,
+            long earliest, long operationDeadline, PreviousTask previous,
+            CandidateChoice normal) {
+        if (previous.machineCode() == null || previous.personCode() == null
+                || previous.startAt() == null) {
+            return normal;
+        }
+        int mi = machineIndex(resources.machines(), previous.machineCode());
+        int pi = personIndex(resources.people(), previous.personCode());
+        if (mi < 0 || pi < 0
+                || !machineAllowed(resources, operation, order, mi)
+                || !personAllowed(operation, resources.people().get(pi),
+                resources.machines().get(mi))) {
+            return normal;
+        }
+        Machine machine = resources.machines().get(mi);
+        int duration = operationDuration(operation, machine, qty);
+        int slotCount = machineWindowSlots(resources, operation, mi, duration);
+        long requestedStart = minute(previous.startAt());
+        boolean preferred = machine.group().equals(operation.group());
+        Candidate candidate = requestedStart >= earliest
+                ? exactCandidate(resources, mi, pi, requestedStart, slotCount, preferred)
+                : null;
+        if (candidate == null) {
+            candidate = resources.calendar().find(
+                    resources.machineBusy()[mi], resources.personBusy()[pi],
+                    resources.machineBlocked()[mi], resources.personBlocked()[pi],
+                    earliest, slotCount, mi, pi, preferred);
+        }
+        if (candidate == null) {
+            return normal;
+        }
+        CandidateChoice continuity = new CandidateChoice(candidate, duration, slotCount);
+        if (candidate.end() <= operationDeadline
+                || normal == null || candidate.end() <= normal.candidate().end()) {
+            return continuity;
+        }
+        return normal;
+    }
+
+    private static CandidateChoice scheduleFrozen(
+            ResourceState resources, Operation operation, Order order, int qty,
+            PreviousTask previous, AnchorReservation reservation) {
+        Candidate old = new Candidate(reservation.machineIndex(), reservation.personIndex(),
+                reservation.startIndex(),
+                reservation.startIndex() + reservation.slotCount() - 1,
+                previous.startAt() == null ? 0 : minute(previous.startAt()), 0, true);
+        reserve(resources, old, reservation.slotCount(), true);
+
+        int mi = machineIndex(resources.machines(), previous.machineCode());
+        int pi = personIndex(resources.people(), previous.personCode());
+        if (mi < 0 || pi < 0
+                || !machineAllowed(resources, operation, order, mi)
+                || !personAllowed(operation, resources.people().get(pi),
+                resources.machines().get(mi))) {
+            throw frozenConflict(order, operation, "原设备或人员已不具备当前工序资格");
+        }
+        Machine machine = resources.machines().get(mi);
+        int duration = operationDuration(operation, machine, qty);
+        int slotCount = machineWindowSlots(resources, operation, mi, duration);
+        Candidate candidate = exactCandidate(resources, mi, pi, minute(previous.startAt()),
+                slotCount, machine.group().equals(operation.group()));
+        if (candidate == null) {
+            throw frozenConflict(order, operation,
+                    "原开始时间遇停机、请假、资源占用或班次变化");
+        }
+        reserve(resources, candidate, slotCount, false);
+        return new CandidateChoice(candidate, duration, slotCount);
+    }
+
+    private static FrozenPlanConflictException frozenConflict(Order order, Operation operation,
+                                                                String reason) {
+        return new FrozenPlanConflictException("订单 " + order.orderKey()
+                + " 工序 " + operation.seq() + " 的冻结计划无法保持：" + reason
+                + "。请先解锁或调整冻结设置后再试排");
+    }
+
+    private static Candidate exactCandidate(ResourceState resources, int mi, int pi,
+                                            long requestedStart, int slotCount,
+                                            boolean preferred) {
+        SlotCalendar calendar = resources.calendar();
+        int startIndex = SlotCalendar.lowerBound(calendar.times, requestedStart);
+        if (startIndex >= calendar.times.length
+                || calendar.times[startIndex] != requestedStart
+                || startIndex + slotCount > calendar.times.length
+                || calendar.runLength[startIndex] < slotCount) {
+            return null;
+        }
+        for (int k = 0; k < slotCount; k++) {
+            int index = startIndex + k;
+            if (resources.machineBusy()[mi][index] != 0
+                    || resources.personBusy()[pi][index] != 0
+                    || resources.machineBlocked()[mi][index] != 0
+                    || resources.personBlocked()[pi][index] != 0) {
+                return null;
+            }
+        }
+        return new Candidate(mi, pi, startIndex, startIndex + slotCount - 1,
+                calendar.times[startIndex],
+                calendar.times[startIndex + slotCount - 1], preferred);
+    }
+
+    private static int machineIndex(List<Machine> machines, String code) {
+        for (int i = 0; i < machines.size(); i++) {
+            if (machines.get(i).code().equals(code)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static int personIndex(List<Person> people, String code) {
+        for (int i = 0; i < people.size(); i++) {
+            if (people.get(i).code().equals(code)) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     private static void reserve(ResourceState resources, Candidate candidate,
@@ -463,6 +647,122 @@ public final class Scheduler {
         String family = operation.preparationFamily();
         if (family != null && !family.isBlank()) {
             resources.machineLastFamily()[machineIndex] = family;
+        }
+    }
+
+    private record OperationKey(long orderId, long lotId, int opIndex) {
+    }
+
+    private record AnchorReservation(int machineIndex, int personIndex,
+                                     int startIndex, int slotCount) {
+    }
+
+    private record FrozenSegment(PreviousTask previous, AnchorReservation reservation) {
+    }
+
+    private record PlanMemory(
+            Map<OperationKey, List<PreviousTask>> previousByOperation,
+            Map<OperationKey, List<FrozenSegment>> frozenByOperation) {
+
+        static PlanMemory prepare(ScheduleInput input, List<Order> orders,
+                                  ResourceState resources, long now) {
+            Map<OperationKey, List<PreviousTask>> grouped = new HashMap<>();
+            if (input.previousTasks() != null) {
+                for (PreviousTask task : input.previousTasks()) {
+                    if (task == null) {
+                        continue;
+                    }
+                    OperationKey key = new OperationKey(
+                            task.orderId(), task.lotId(), task.opIndex());
+                    grouped.computeIfAbsent(key, ignored -> new ArrayList<>()).add(task);
+                }
+            }
+            Map<OperationKey, List<FrozenSegment>> frozen = new HashMap<>();
+            int freezeDays = Math.max(0, input.options().freezeDays());
+            long freezeEnd = now + freezeDays * DAY_MINUTES;
+
+            for (Order order : orders) {
+                for (int opIndex = 0; opIndex < order.operations().size(); opIndex++) {
+                    Operation operation = order.operations().get(opIndex);
+                    OperationKey key = new OperationKey(order.id(), order.lotId(), opIndex);
+                    List<PreviousTask> history = grouped.getOrDefault(key, List.of());
+                    if (history.isEmpty() || operation.complete() || operation.outsourced()) {
+                        continue;
+                    }
+                    boolean inFreezeWindow = freezeDays > 0 && history.stream()
+                            .filter(task -> task.startAt() != null)
+                            .mapToLong(task -> minute(task.startAt()))
+                            .anyMatch(start -> start >= now && start < freezeEnd);
+                    if (!operation.started() && !operation.locked() && !inFreezeWindow) {
+                        continue;
+                    }
+                    if (history.stream().anyMatch(task -> task.startAt() == null
+                            || task.machineCode() == null || task.personCode() == null)) {
+                        throw frozenConflict(order, operation, "上一版缺少设备、人员或开始时间");
+                    }
+                    if (history.stream().anyMatch(task -> minute(task.startAt()) < now)) {
+                        if (operation.started()) {
+                            // 已开工工序保留实际设备/人员，剩余数量从当前时间重新排产。
+                            continue;
+                        }
+                        throw frozenConflict(order, operation, "上一版开始时间已经过期");
+                    }
+                    if (history.size() > 1 && history.stream()
+                            .anyMatch(task -> task.allocatedQty() <= 0)) {
+                        throw frozenConflict(order, operation,
+                                "旧版拆分任务缺少各段分配数量，无法安全恢复；请取消冻结后重排");
+                    }
+                    int remainingQty = Math.max(0,
+                            operation.plannedQty() - operation.completedQty());
+                    long previousQty = history.stream()
+                            .mapToLong(task -> task.allocatedQty()).sum();
+                    if (!operation.started() && previousQty > 0 && previousQty != remainingQty) {
+                        throw frozenConflict(order, operation,
+                                "工序数量已从 " + previousQty + " 改为 " + remainingQty
+                                        + "，请先取消冻结或调整计划");
+                    }
+
+                    List<FrozenSegment> segments = new ArrayList<>();
+                    for (PreviousTask previous : history) {
+                        int mi = machineIndex(resources.machines(), previous.machineCode());
+                        int pi = personIndex(resources.people(), previous.personCode());
+                        if (mi < 0 || pi < 0
+                                || !machineAllowed(resources, operation, order, mi)
+                                || !personAllowed(operation, resources.people().get(pi),
+                                resources.machines().get(mi))) {
+                            throw frozenConflict(order, operation, "原设备或人员不再具备资格");
+                        }
+                        int qty = previous.allocatedQty() > 0
+                                ? previous.allocatedQty() : remainingQty;
+                        int duration = operationDuration(operation,
+                                resources.machines().get(mi), qty);
+                        int slots = machineWindowSlots(resources, operation, mi, duration);
+                        Candidate candidate = exactCandidate(resources, mi, pi,
+                                minute(previous.startAt()), slots, true);
+                        if (candidate == null) {
+                            throw frozenConflict(order, operation,
+                                    "原开始时间遇停机、请假、班次变化或多个冻结任务重叠");
+                        }
+                        reserve(resources, candidate, slots, false);
+                        AnchorReservation reservation = new AnchorReservation(
+                                mi, pi, candidate.startIndex(), slots);
+                        segments.add(new FrozenSegment(previous, reservation));
+                    }
+                    segments.sort(Comparator.comparingLong(
+                            segment -> minute(segment.previous().startAt())));
+                    frozen.put(key, List.copyOf(segments));
+                }
+            }
+            return new PlanMemory(grouped, frozen);
+        }
+
+        PreviousTask single(OperationKey key) {
+            List<PreviousTask> tasks = previousByOperation.getOrDefault(key, List.of());
+            return tasks.size() == 1 ? tasks.getFirst() : null;
+        }
+
+        List<FrozenSegment> frozenSegments(OperationKey key) {
+            return frozenByOperation.getOrDefault(key, List.of());
         }
     }
 

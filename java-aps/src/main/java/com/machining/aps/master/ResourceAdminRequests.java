@@ -55,6 +55,27 @@ public final class ResourceAdminRequests {
     ) {
     }
 
+    public record LineRequest(
+            @NotBlank @Size(max = 32)
+            @Pattern(regexp = "[A-Za-z0-9_.-]{2,32}", message = "产线编号需为 2—32 位字母、数字、点、下划线或短横线")
+            String code,
+            @NotBlank @Size(max = 128) String name,
+            @NotBlank @Size(max = 64) String shortName,
+            @Size(max = 512) String description,
+            @NotBlank @Pattern(regexp = "#[0-9a-fA-F]{6}", message = "颜色需为 #RRGGBB 格式") String color,
+            boolean active
+    ) {
+    }
+
+    public record LineUpdateRequest(
+            @NotBlank @Size(max = 128) String name,
+            @NotBlank @Size(max = 64) String shortName,
+            @Size(max = 512) String description,
+            @NotBlank @Pattern(regexp = "#[0-9a-fA-F]{6}", message = "颜色需为 #RRGGBB 格式") String color,
+            boolean active
+    ) {
+    }
+
     public record WorkGroupRequest(
             @NotBlank @Size(max = 32)
             @Pattern(regexp = "[A-Za-z0-9_.-]{2,32}", message = "班组编号需为 2—32 位字母、数字、点、下划线或短横线")

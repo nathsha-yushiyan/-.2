@@ -25,6 +25,7 @@ public interface WorkflowMapper {
             <where>
                 <if test="status != null">AND r.status = #{status}</if>
                 <if test="requestType != null">AND r.request_type = #{requestType}</if>
+                AND r.id &lt; #{beforeId}
             </where>
             ORDER BY r.id DESC
             LIMIT #{limit}
@@ -32,7 +33,8 @@ public interface WorkflowMapper {
             """)
     List<RequestRow> selectRequests(@Param("status") String status,
                                     @Param("requestType") String requestType,
-                                    @Param("limit") int limit);
+                                    @Param("limit") int limit,
+                                    @Param("beforeId") long beforeId);
 
     @Select("""
             SELECT r.id, r.request_no AS requestNo, r.request_type AS requestType,

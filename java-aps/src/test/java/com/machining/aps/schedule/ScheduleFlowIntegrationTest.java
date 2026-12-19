@@ -106,6 +106,30 @@ class ScheduleFlowIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].id").value(secondRunId))
                 .andExpect(jsonPath("$[1].id").value(firstRunId));
+
+        // Once the second run is current but the first remains baseline, the
+        // implicit parent must still be the explicit baseline.
+        mockMvc.perform(post("/api/schedule/runs/{id}/publish", secondRunId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.run.status").value("PUBLISHED"));
+
+        mockMvc.perform(post("/api/schedule/preview")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"triggerType":"MANUAL","note":"default baseline priority"}
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.run.parentRunId").value(firstRunId));
+
+        // An explicit parent wins over both baseline and current published run.
+        mockMvc.perform(post("/api/schedule/preview")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"triggerType":"MANUAL","note":"explicit parent","parentRunId":%d}
+                                """.formatted(secondRunId)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.run.parentRunId").value(secondRunId))
+                .andExpect(jsonPath("$.comparison").exists());
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.machining.aps.order;
 
+import com.machining.aps.auth.OrderDataScope;
 import com.machining.aps.order.OrderDtos.OperationView;
 import com.machining.aps.order.OrderDtos.SummaryRow;
 import com.machining.aps.order.OrderPersistence.NewOrderOperation;
@@ -17,11 +18,13 @@ import java.util.List;
 public interface OrderMapper {
     List<SummaryRow> selectPage(
             @Param("query") OrderQuery query,
+            @Param("scope") OrderDataScope.LineFilter scope,
             @Param("offset") int offset,
             @Param("limit") int limit
     );
 
-    long count(@Param("query") OrderQuery query);
+    long count(@Param("query") OrderQuery query,
+               @Param("scope") OrderDataScope.LineFilter scope);
 
     SalesOrder selectById(@Param("id") long id);
 
@@ -43,6 +46,12 @@ public interface OrderMapper {
             @Param("id") long id,
             @Param("qty") int qty,
             @Param("dueAt") LocalDateTime dueAt,
+            @Param("version") int version,
+            @Param("lineCode") String lineCode
+    );
+
+    int cancel(
+            @Param("id") long id,
             @Param("version") int version
     );
 

@@ -263,6 +263,8 @@ public class AlertService {
     public AcknowledgeResult unacknowledge(AcknowledgeRequest request) {
         String alertKey = requireAlertKey(request);
         AppUserDetails user = lineAccess.requireUser();
+        // 不重新要求预警当前可见：来源问题解决后预警会自动消失，仍应允许用户清除自己的历史已读标记。
+        // 删除条件同时限定 user.id 与 alertKey，不会影响其他账号的确认记录。
         mapper.deleteAcknowledgement(user.id(), alertKey);
         auditService.record("ALERT_UNACKNOWLEDGED", "ALERT", alertKey, Map.of("alertKey", alertKey));
         return new AcknowledgeResult(alertKey, false, null, null, "已取消确认标记");
@@ -331,7 +333,7 @@ public class AlertService {
             loaded.notices.put("quality", failureReason(ex));
         }
         try {
-            workflowLoader.append(loaded.candidates, ctx);
+            workflowLoader.append(loaded.candidates, ctx, user);
         } catch (Exception ex) {
             loaded.unavailable.add("workflow");
             loaded.notices.put("workflow", failureReason(ex));

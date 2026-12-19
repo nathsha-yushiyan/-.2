@@ -8,6 +8,7 @@
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23ff6900'/%3E%3Cpath d='M8 22V10l8 7 8-7v12' fill='none' stroke='white' stroke-width='2.5' stroke-linejoin='round'/%3E%3C/svg%3E">
     <link rel="stylesheet" href="/styles.css">
     <link rel="stylesheet" href="/orders.css">
+<link rel="stylesheet" href="/readability.css">
 </head>
 <body data-page="orders">
 <div class="app">
@@ -35,11 +36,11 @@
             </div>
             <div class="top-actions">
                 <div class="demo-date" id="todayLabel">正式 MVP · 内网试运行</div>
-                <a class="btn" id="downloadTemplateBtn" href="/api/orders/import/template" data-roles="ADMIN,PLANNER" style="text-decoration:none">Excel 模板</a>
-                <button class="btn" id="importExcelBtn" data-roles="ADMIN,PLANNER">导入 Excel</button>
+                <a class="btn" id="downloadTemplateBtn" href="/api/orders/import/template" data-permission="order:edit" style="text-decoration:none">Excel 模板</a>
+                <button class="btn" id="importExcelBtn" data-permission="order:edit">导入 Excel</button>
                 <input type="file" id="importExcelFile" accept=".xlsx,.xls" hidden>
                 <button class="btn" id="refreshBtn" title="刷新订单"><svg class="icon"><use href="#i-refresh"/></svg><span>刷新</span></button>
-                <button class="btn primary" id="newOrderBtn" data-roles="ADMIN,PLANNER"><svg class="icon"><use href="#i-plus"/></svg><span>新增订单</span></button>
+                <button class="btn primary" id="newOrderBtn" data-permission="order:edit"><svg class="icon"><use href="#i-plus"/></svg><span>新增订单</span></button>
             </div>
         </header>
 
@@ -63,7 +64,12 @@
                             <button class="filter-tab" data-status="OPEN" role="tab">待处理</button>
                             <button class="filter-tab" data-status="IN_PROGRESS" role="tab">进行中</button>
                             <button class="filter-tab" data-status="COMPLETED" role="tab">已完成</button>
+                            <button class="filter-tab" data-status="CANCELLED" role="tab">已取消</button>
                         </div>
+                        <label class="overdue-filter" title="只显示客户交期已过且未完成、未取消的订单">
+                            <input type="checkbox" id="overdueOnly">
+                            <span>仅看已过客户交期</span>
+                        </label>
                         <label class="due-range-control">
                             <span>交期</span>
                             <input class="input" id="dueFrom" type="date" aria-label="交期开始日期">

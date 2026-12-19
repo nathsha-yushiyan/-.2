@@ -12,10 +12,17 @@ public record OrderQuery(
         @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime dueFrom,
         @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime dueTo,
         Integer page,
-        Integer size
+        Integer size,
+        Boolean overdue
 ) {
     private static final Set<String> STATUSES = Set.of(
             "OPEN", "IN_PROGRESS", "COMPLETED", "CANCELLED");
+
+    /** Compatible with callers that used the original six-component query. */
+    public OrderQuery(String keyword, String status, LocalDateTime dueFrom,
+                      LocalDateTime dueTo, Integer page, Integer size) {
+        this(keyword, status, dueFrom, dueTo, page, size, null);
+    }
 
     public OrderQuery {
         keyword = trimToNull(keyword);
